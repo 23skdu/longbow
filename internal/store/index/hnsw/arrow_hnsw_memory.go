@@ -103,7 +103,7 @@ func (h *ArrowHNSW) growInternal(capacity, dims int) error {
 	if oldData != nil && capacity <= oldData.Capacity &&
 		len(oldData.Neighbors) > 0 && len(oldData.Neighbors[0]) >= numChunks &&
 		dims == oldData.Dims &&
-		oldData.PQEnabled == h.config.PQEnabled &&
+		oldData.PQEnabled == h.pqEnabled.Load() &&
 		oldData.SQ8Enabled == h.config.SQ8Enabled &&
 		oldData.BQEnabled == h.config.BQEnabled {
 		return nil
@@ -122,7 +122,7 @@ func (h *ArrowHNSW) growInternal(capacity, dims int) error {
 			false, // persistent
 			h.config.DataType,
 			h.config.BQEnabled,
-			h.config.PQEnabled,
+			h.pqEnabled.Load(),
 			h.config.TurboQuantEnabled,
 			h.config.TurboQuantBits,
 			h.name,
@@ -135,7 +135,7 @@ func (h *ArrowHNSW) growInternal(capacity, dims int) error {
 		newData.Dims = dims
 	}
 
-	newData.PQEnabled = h.config.PQEnabled
+	newData.PQEnabled = h.pqEnabled.Load()
 	if newData.PQEnabled {
 		if h.oopqEncoder != nil {
 			switch enc := h.oopqEncoder.(type) {

@@ -341,7 +341,7 @@ func (h *ArrowHNSW) addBatchBulkInternal(ctx context.Context, startID uint32, n 
 		}
 	}
 
-	if h.config.PQEnabled && h.oopqEncoder == nil && !h.pqTrained.Load() {
+	if h.pqEnabled.Load() && h.oopqEncoder == nil && !h.pqTrained.Load() {
 		if vecsF32, ok := vecs.([][]float32); ok {
 			h.ensurePQTrained(vecsF32)
 		}

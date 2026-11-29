@@ -153,7 +153,7 @@ func (h *ArrowHNSW) GetVector(id uint32) (any, error) {
 				return v, nil
 			}
 		}
-		if h.config.PQEnabled {
+		if h.pqEnabled.Load() {
 			if v := dg.GetVectorPQ(id); v != nil {
 				return v, nil
 			}
@@ -170,7 +170,7 @@ func (h *ArrowHNSW) GetVector(id uint32) (any, error) {
 			return v, nil
 		}
 	}
-	if h.config.PQEnabled {
+	if h.pqEnabled.Load() {
 		if v := data.GetVectorPQ(id); v != nil {
 			return v, nil
 		}
@@ -240,7 +240,7 @@ func (h *ArrowHNSW) getVectorWithCachedDisk(data *types.GraphData, dg *DiskGraph
 		if h.config.SQ8Enabled {
 			return dg.GetVectorSQ8(id), nil
 		}
-		if h.config.PQEnabled {
+		if h.pqEnabled.Load() {
 			return dg.GetVectorPQ(id), nil
 		}
 	}

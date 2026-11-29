@@ -249,7 +249,7 @@ func (h *ArrowHNSW) extractAndIngestBatchVectors(
 			}
 
 			// 4. PQ Ingestion
-			if h.config.PQEnabled && h.oopqEncoder != nil {
+			if h.pqEnabled.Load() && h.oopqEncoder != nil {
 				pqChunk := data.GetVectorsPQChunk(cID)
 				if pqChunk != nil {
 					if vf32, ok := v.([]float32); ok {

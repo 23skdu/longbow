@@ -197,6 +197,7 @@ func (h *ArrowHNSW) ImportGraph(r io.Reader) error {
 	// Restore configuration flags
 	h.config.BQEnabled = data.BQEnabled
 	h.config.PQEnabled = data.PQEnabled
+	h.pqEnabled.Store(data.PQEnabled)
 	h.config.PQM = data.PQM
 	h.config.SQ8Enabled = data.SQ8Enabled
 	// Restore node count from metadata (number of valid locations)

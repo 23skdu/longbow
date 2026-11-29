@@ -53,7 +53,7 @@ func (h *ArrowHNSW) resolveHNSWComputer(data *types.GraphData, searchCtx *ArrowS
 				c.batchOK = false
 				return c
 			}
-			if h.config.PQEnabled && h.oopqEncoder != nil {
+			if h.pqEnabled.Load() && h.oopqEncoder != nil {
 				var table any
 				var err error
 				switch enc := h.oopqEncoder.(type) {

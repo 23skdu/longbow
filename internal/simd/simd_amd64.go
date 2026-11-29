@@ -345,6 +345,18 @@ func adcBatchAVX2(table []float32, flatCodes []byte, m int, results []float32) e
 	if len(flatCodes) < n*m {
 		return errors.New("simd: flatCodes too short")
 	}
+	if len(table)%m != 0 {
+		return errors.New("simd: invalid table size")
+	}
+	k := len(table) / m
+	if k <= 0 {
+		return errors.New("simd: invalid table size")
+	}
+	for i := 0; i < n*m; i++ {
+		if int(flatCodes[i]) >= k {
+			return errors.New("simd: code index out of range")
+		}
+	}
 
 	i := 0
 	// 4-way unrolled loop: processes 4 PQ codes concurrently to maximize L1D load-port utilization
@@ -356,7 +368,7 @@ func adcBatchAVX2(table []float32, flatCodes []byte, m int, results []float32) e
 		off3 := (i + 3) * m
 
 		for j := 0; j < m; j++ {
-			tblOffset := j * 256
+			tblOffset := j * k
 			c0 := int(flatCodes[off0+j])
 			c1 := int(flatCodes[off1+j])
 			c2 := int(flatCodes[off2+j])
@@ -378,7 +390,7 @@ func adcBatchAVX2(table []float32, flatCodes []byte, m int, results []float32) e
 		var sum float32
 		off := i * m
 		for j := 0; j < m; j++ {
-			sum += table[j*256+int(flatCodes[off+j])]
+			sum += table[j*k+int(flatCodes[off+j])]
 		}
 		results[i] = float32(math.Sqrt(float64(sum)))
 	}

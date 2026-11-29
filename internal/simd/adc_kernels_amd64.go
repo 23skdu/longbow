@@ -17,6 +17,18 @@ func adcBatchAVX512(table []float32, flatCodes []byte, m int, results []float32)
 	if len(flatCodes) < n*m {
 		return errors.New("simd: flatCodes too short")
 	}
+	if len(table)%m != 0 {
+		return errors.New("simd: invalid table size")
+	}
+	k := len(table) / m
+	if k <= 0 {
+		return errors.New("simd: invalid table size")
+	}
+	for i := 0; i < n*m; i++ {
+		if int(flatCodes[i]) >= k {
+			return errors.New("simd: code index out of range")
+		}
+	}
 
 	i := 0
 	for ; i <= n-8; i += 8 {
@@ -31,7 +43,7 @@ func adcBatchAVX512(table []float32, flatCodes []byte, m int, results []float32)
 		off7 := (i + 7) * m
 
 		for sub := 0; sub < m; sub++ {
-			tblOffset := sub * 256
+			tblOffset := sub * k
 			s0 += table[tblOffset+int(flatCodes[off0+sub])]
 			s1 += table[tblOffset+int(flatCodes[off1+sub])]
 			s2 += table[tblOffset+int(flatCodes[off2+sub])]
@@ -57,7 +69,7 @@ func adcBatchAVX512(table []float32, flatCodes []byte, m int, results []float32)
 		var s float32
 		off := i * m
 		for sub := 0; sub < m; sub++ {
-			s += table[sub*256+int(flatCodes[off+sub])]
+			s += table[sub*k+int(flatCodes[off+sub])]
 		}
 		results[i] = float32(math.Sqrt(float64(s)))
 	}

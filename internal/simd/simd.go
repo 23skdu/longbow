@@ -268,11 +268,23 @@ func adcBatchGeneric(table []float32, flatCodes []byte, m int, results []float32
 	if len(flatCodes) < n*m {
 		return errors.New("simd: flatCodes too short")
 	}
+	if len(table)%m != 0 {
+		return errors.New("simd: invalid table size")
+	}
+	k := len(table) / m
+	if k <= 0 {
+		return errors.New("simd: invalid table size")
+	}
+	for i := 0; i < n*m; i++ {
+		if int(flatCodes[i]) >= k {
+			return errors.New("simd: code index out of range")
+		}
+	}
 	for i := 0; i < n; i++ {
 		var sum float32
 		codes := flatCodes[i*m : (i+1)*m]
 		for jj, code := range codes {
-			sum += table[jj*256+int(code)]
+			sum += table[jj*k+int(code)]
 		}
 		results[i] = float32(math.Sqrt(float64(sum)))
 	}

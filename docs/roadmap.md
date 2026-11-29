@@ -48,7 +48,9 @@ packages have low statement coverage: `apihandlers`, `controlplane`,
 Deliverables:
 
 - Add behavioural tests for request validation, error mapping, and payload
-  round-trips in the thin domain packages.
+  round-trips in the thin domain packages (`apihandlers`, `controlplane`,
+  `streaming`, `index/ivf`, plus `cluster`, `geo`, `index`, `flight`,
+  `store/types`, and command entry points currently below 30% statement coverage).
 - Add fuzz seeds that exercise the exported wrapper surface, not just parsing
   helpers.
 - Keep package-level godoc, unit, and fuzz presence gates green for every new
@@ -56,6 +58,47 @@ Deliverables:
 
 Exit criterion: failures in thin wrappers are caught by fast tests before a
 long soak or release build starts.
+
+## P2 — Restore module-size and coverage gates
+
+`make module-size-check` currently reports allowlisted growth and unallowlisted
+files above the 800 LOC warning threshold. These are structural debt items, not
+license to raise limits.
+
+Deliverables:
+- Split oversized allowlisted files (`cmd/tensor-verify/main.go`, `internal/mesh/gossip.go`,
+  `internal/metrics/storage_metrics.go`, `internal/simd/simd_amd64.go`,
+  `internal/store/types/graph_data.go`, `graph_data_chunks.go`, and
+  `serialization.go`) without changing public APIs.
+- Split unallowlisted warning files (`cmd/agentsoak/main.go`,
+  `internal/store/controlplane/cloud_control_plane.go`, `internal/store/engine/graph_store.go`,
+  `multimodal.go`, `store.go`, `store_actions.go`, `internal/store/index/hnsw/sharded_hnsw.go`,
+  `internal/store/index/ivf/ivf_flat.go`, `ivf_pq_index.go`, and `internal/store/rbac/rbac.go`).
+- Raise statement coverage in packages currently below 30% (`store/streaming`,
+  `store/index`, `store/controlplane`, `store/apihandlers`, `store/index/ivf`,
+  `store/cluster`, `store/geo`, `store/index/learned`, `cmd/*`, `internal/gpu`)
+  without weakening the 30% measured-coverage gate.
+- Keep `make module-size-check` and `make coverage-gate` green without changing
+  any threshold.
+
+Exit criterion: no module-size failures or warnings and measured coverage remains
+at or above the existing gate.
+
+## P2 — Stabilize test execution and race coverage
+
+Deep verification exposed slow and timing-sensitive tests.
+
+Deliverables:
+- Give scale/perf tests explicit 30–60 minute timeouts in CI and local scripts.
+- Run `go test -race` package-by-package in CI, with longer timeouts for
+  `internal/store/engine` and `internal/store/index/hnsw`.
+- Keep `WaitForIndexing` bounded but generous enough for `-race` scheduling.
+- Re-run `go mod vendor` in CI after dependency updates and fail on drift.
+- Preserve and extend the OIDC, RBAC, dataset-security, and backup-encryption
+  test gates.
+
+Exit criterion: full `go test -race ./...` and `go test ./...` pass in CI without
+manual timeout overrides.
 
 ## Deferred and explicitly out of scope
 

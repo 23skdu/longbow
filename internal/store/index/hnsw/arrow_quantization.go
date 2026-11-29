@@ -203,6 +203,8 @@ func (h *ArrowHNSW) GetPQEncoder() *pq.PQEncoder {
 
 // SetOPQEncoder sets the OPQ encoder (accepts both OPQ and legacy PQ for backward compatibility)
 func (h *ArrowHNSW) SetOPQEncoder(encoder any) {
+	h.pqTrainMu.Lock()
+	defer h.pqTrainMu.Unlock()
 	var m, k int
 	switch enc := encoder.(type) {
 	case *pq.PQEncoder:
@@ -213,6 +215,7 @@ func (h *ArrowHNSW) SetOPQEncoder(encoder any) {
 			h.config.PQM = m
 			h.config.PQK = k
 			h.config.PQEnabled = true
+			h.pqEnabled.Store(true)
 		}
 	case *pq.OPQEncoder:
 		h.oopqEncoder = encoder
@@ -222,6 +225,7 @@ func (h *ArrowHNSW) SetOPQEncoder(encoder any) {
 			h.config.PQM = m
 			h.config.PQK = k
 			h.config.PQEnabled = true
+			h.pqEnabled.Store(true)
 		}
 	default:
 		return

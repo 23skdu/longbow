@@ -76,3 +76,12 @@ long soak or release build starts.
 | Soak thresholds and scenario layout | [`development/soaktestplan.md`](development/soaktestplan.md) |
 | Security model and operator setup | [`rbac.md`](rbac.md) |
 | Encryption and key management | [`security-compliance.md`](security-compliance.md) |
+
+## Suggested follow-ups from verification
+- Keep `go vet ./...` and `gosec ./...` clean; both currently report no issues.
+- Run race checks package by package before merge; `./internal/store/engine` requires a 45–60 minute timeout because of 500k/1M scale tests.
+- Treat scale tests (`TestHNSWReachabilityAtScale`, `TestHNSWRecallAt10VsBruteForce`) as release/perf tests with explicit 30-minute timeouts rather than default 10-minute package timeouts.
+- Re-run `go mod vendor` after any `go.mod` update; `vendor/` is ignored but must stay in sync for `GOFLAGS=-mod=vendor` workflows.
+- Train PQ only after `WaitForIndexing` completes; PQ training now takes `pqTrainMu` and hot-path reads use the atomic `pqEnabled` flag.
+- Keep `WaitForIndexing` bounded but generous (30s) so predicate and PQ tests do not observe partially indexed data under `-race`.
+- SIMD ADC kernels must derive `K` from `len(table)/m` instead of assuming 256-entry codebooks.

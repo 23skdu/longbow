@@ -12,6 +12,8 @@ import (
 func (h *ArrowHNSW) TrainPQ(vectors [][]float32) error {
 	h.growMu.Lock()
 	defer h.growMu.Unlock()
+	h.pqTrainMu.Lock()
+	defer h.pqTrainMu.Unlock()
 
 	if len(vectors) == 0 {
 		return fmt.Errorf("no vectors for training")
@@ -68,6 +70,7 @@ func (h *ArrowHNSW) TrainPQ(vectors [][]float32) error {
 
 	h.oopqEncoder = encoder
 	h.config.PQEnabled = true
+	h.pqEnabled.Store(true)
 	h.config.PQM = m
 	h.config.PQK = k
 

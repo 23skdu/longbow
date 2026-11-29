@@ -52,6 +52,8 @@ func (h *ArrowHNSW) InsertWithVector(id uint32, vec any, level int) error {
 }
 
 func (h *ArrowHNSW) insertInternal(id uint32, vec any, level int, skipSet bool, existingData *types.GraphData) (*types.GraphData, error) {
+	h.pqTrainMu.RLock()
+	defer h.pqTrainMu.RUnlock()
 	meta := h.metadataRegistry.Load()
 	if level < 0 {
 		level = h.levelFor(id)
@@ -132,7 +134,7 @@ func (h *ArrowHNSW) insertInternal(id uint32, vec any, level int, skipSet bool, 
 		}
 	}
 
-	if h.config.PQEnabled {
+	if h.pqEnabled.Load() {
 		if vecF32, ok := vec.([]float32); ok {
 			h.ensurePQTrained([][]float32{vecF32})
 		}
@@ -308,7 +310,7 @@ func (h *ArrowHNSW) insertInternal(id uint32, vec any, level int, skipSet bool, 
 		}
 	}
 
-	if h.config.PQEnabled && h.oopqEncoder != nil {
+	if h.pqEnabled.Load() && h.oopqEncoder != nil {
 		if v32, ok := vec.([]float32); ok {
 			switch enc := h.oopqEncoder.(type) {
 			case *pq.PQEncoder:

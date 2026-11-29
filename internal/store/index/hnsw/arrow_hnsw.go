@@ -76,6 +76,7 @@ type ArrowHNSW struct {
 	quantizer        *ScalarQuantizer
 	sq8Ready         atomic.Bool
 	pqTrained        atomic.Bool
+	pqEnabled        atomic.Bool
 	pqTrainingBuffer [][]float32
 	bqEncoder        *types.BQEncoder
 	oopqEncoder      any                       // Accepts *pq.PQEncoder or *pq.OPQEncoder (Issue 4: Use new OPQ)
@@ -112,6 +113,7 @@ type ArrowHNSW struct {
 
 	initMu     sync.Mutex
 	growMu     sync.RWMutex
+	pqTrainMu  sync.RWMutex
 	bulkMu     sync.Mutex
 	epMu       sync.Mutex
 	commitMu   sync.Mutex
@@ -260,6 +262,7 @@ func NewArrowHNSWWithConfig(dataset types.IndexDataProvider, config types.ArrowH
 		if encoder := dataset.GetPQEncoder(); encoder != nil {
 			h.oopqEncoder = encoder
 			h.config.PQEnabled = true
+			h.pqEnabled.Store(true)
 		}
 	}
 
@@ -277,6 +280,9 @@ func NewArrowHNSWWithConfig(dataset types.IndexDataProvider, config types.ArrowH
 	}
 	h.dims.Store(int32(config.Dims)) // #nosec G115
 	h.sharedVectorSpace.Store(config.SharedVectorSpace)
+	if config.PQEnabled {
+		h.pqEnabled.Store(true)
+	}
 
 	// Initialize distance functions using resolvers
 	h.resolveAllDistanceFuncs()
@@ -400,6 +406,9 @@ func NewArrowHNSWWithConfig(dataset types.IndexDataProvider, config types.ArrowH
 	}
 	gd.SharedVectorSpace = config.SharedVectorSpace
 	h.sharedVectorSpace.Store(config.SharedVectorSpace)
+	if config.PQEnabled {
+		h.pqEnabled.Store(true)
+	}
 
 	// Initialize Lock-Free Adjacency for all layers ([#11] Lock-Free Adjacency)
 	gd.PackedNeighbors = make([]types.PackedNeighbors, types.ArrowMaxLayers)

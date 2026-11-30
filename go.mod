@@ -111,7 +111,6 @@ require (
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.33.0 // indirect
 	github.com/hamba/avro/v2 v2.31.1-0.20260107155452-afbafcb0b218 // indirect
 	github.com/hashicorp/go-uuid v1.0.4 // indirect
-	github.com/iskorotkov/avro/v2 v2.34.0 // indirect
 	github.com/jcmturner/aescts/v2 v2.0.0 // indirect
 	github.com/jcmturner/dnsutils/v2 v2.0.0 // indirect
 	github.com/jcmturner/gofork v1.7.6 // indirect
@@ -181,5 +180,3 @@ require (
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
-
-replace github.com/hamba/avro/v2 => github.com/iskorotkov/avro/v2 v2.35.0

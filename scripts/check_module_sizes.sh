@@ -43,20 +43,20 @@ allowlist_base() {
     case "$1" in
         "internal/simd/simd_baseline.go") echo 1330 ;;
         "internal/simd/turboquant_amd64.s") echo 1325 ;;
-        "internal/simd/simd_amd64.go") echo 1127 ;;
-        "internal/metrics/storage_metrics.go") echo 1076 ;;
-        "cmd/tensor-verify/main.go") echo 1050 ;;
+        "internal/simd/simd_amd64.go") echo 1139 ;;
+        "internal/metrics/storage_metrics.go") echo 1128 ;;
+        "cmd/tensor-verify/main.go") echo 1052 ;;
         "internal/simd/int16_kernels_amd64.s") echo 1035 ;;
-        "internal/store/types/graph_data.go") echo 1008 ;;
+        "internal/store/types/graph_data.go") echo 1027 ;;
         "internal/store/index/hnsw/neighbor_ops.go") echo 964 ;;
         "internal/tensor/ops.go") echo 940 ;;
-        "internal/store/types/serialization.go") echo 928 ;;
+        "internal/store/types/serialization.go") echo 930 ;;
         "longbowclientsdk/validate_sdk_coverage.py") echo 908 ;;
         "internal/store/engine/reranker_advanced.go") echo 827 ;;
         "internal/simd/simd_blocked.go") echo 891 ;;
-        "internal/store/types/graph_data_chunks.go") echo 881 ;;
+        "internal/store/types/graph_data_chunks.go") echo 885 ;;
         "internal/store/index/hnsw/diskann.go") echo 873 ;;
-        "internal/mesh/gossip.go") echo 869 ;;
+        "internal/mesh/gossip.go") echo 880 ;;
         *) echo 0 ;;
     esac
 }

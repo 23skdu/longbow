@@ -402,9 +402,6 @@ func ValidateRemoteBackupEncryption(destination, mode string) error {
 
 // ValidateRemoteBackupConfig validates a BackupConfig before it is used.
 func ValidateRemoteBackupConfig(cfg BackupConfig) error {
-	if cfg.RequireEncryption && !isRemoteBackupDestination(cfg.Destination) {
-		// Local destinations are still governed by storage encryption settings.
-	}
 	if isRemoteBackupDestination(cfg.Destination) {
 		if err := ValidateRemoteBackupEncryption(cfg.Destination, cfg.EncryptionMode); err != nil {
 			return err

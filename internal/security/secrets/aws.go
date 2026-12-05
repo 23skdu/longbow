@@ -66,7 +66,7 @@ func NewAWSStore(ctx context.Context, cfg AWSConfig) (*AWSStore, error) {
 		cfg.Credentials = awscfg.Credentials
 	}
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: defaultHTTPTimeout}
+		cfg.Client = newPQCHTTPClient(defaultHTTPTimeout)
 	}
 	endpoint := cfg.Endpoint
 	if endpoint == "" {

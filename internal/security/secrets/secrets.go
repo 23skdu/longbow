@@ -105,6 +105,9 @@ type Config struct {
 	// AWS Secrets Manager.
 	AWSRegion   string `envconfig:"SECRETS_AWS_REGION" default:""`
 	AWSEndpoint string `envconfig:"SECRETS_AWS_ENDPOINT" default:""`
+
+	// Sealer optionally encrypts FileStore credential records on disk.
+	Sealer RecordSealer `json:"-"`
 }
 
 // New builds a Store from cfg. An empty provider means "file" so operators get
@@ -113,6 +116,9 @@ func New(ctx context.Context, cfg Config) (Store, error) {
 	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
 	switch provider {
 	case "", "file":
+		if cfg.Sealer != nil {
+			return NewFileStoreWithSealer(cfg.Path, cfg.Sealer)
+		}
 		return NewFileStore(cfg.Path)
 	case "memory":
 		return NewMemoryStore(), nil

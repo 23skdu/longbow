@@ -9,6 +9,7 @@ import (
 
 	"github.com/23skdu/longbow/internal/security"
 	"github.com/23skdu/longbow/internal/security/secrets"
+	"github.com/23skdu/longbow/internal/storage"
 	"github.com/23skdu/longbow/internal/store"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel"
@@ -22,6 +23,10 @@ import (
 func initAuthAndTLS(cfg *Config, vectorStore *store.VectorStore, logger zerolog.Logger) (security.AccessValidator, *security.AuditLogger, *security.CertReloader, error) {
 	// RBAC is always enforced. API keys are stored in the configured provider
 	// and rehydrated at startup so legitimate credentials survive restarts.
+	var secretSealer secrets.RecordSealer
+	if ce := storage.DefaultCipherEngine(); ce != nil {
+		secretSealer = ce
+	}
 	secretStore, err := secrets.New(context.Background(), secrets.Config{
 		Provider: cfg.SecretsProvider,
 		Path:     cfg.SecretsPath,
@@ -36,6 +41,8 @@ func initAuthAndTLS(cfg *Config, vectorStore *store.VectorStore, logger zerolog.
 
 		AWSRegion:   cfg.SecretsAWSRegion,
 		AWSEndpoint: cfg.SecretsAWSEndpoint,
+
+		Sealer: secretSealer,
 	})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("configure RBAC secret store: %w", err)

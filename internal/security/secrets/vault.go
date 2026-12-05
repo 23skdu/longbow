@@ -45,7 +45,7 @@ func NewVaultStore(cfg VaultConfig) (*VaultStore, error) {
 		cfg.Prefix = DefaultPrefix
 	}
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: defaultHTTPTimeout}
+		cfg.Client = newPQCHTTPClient(defaultHTTPTimeout)
 	}
 	return &VaultStore{cfg: cfg, client: cfg.Client}, nil
 }

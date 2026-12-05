@@ -6,7 +6,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -31,13 +30,16 @@ var (
 
 // KMSConfig configures key management for encryption at rest.
 type KMSConfig struct {
-	Provider     string `envconfig:"KMS_PROVIDER" json:"provider"` // "local", "env", "vault"
-	MasterKeyHex string `envconfig:"KMS_MASTER_KEY" json:"master_key_hex,omitempty"`
-	MasterKeyEnv string `envconfig:"KMS_MASTER_KEY_ENV" json:"master_key_env,omitempty"`
-	VaultAddr    string `envconfig:"VAULT_ADDR" json:"vault_addr,omitempty"`
-	VaultToken   string `envconfig:"VAULT_TOKEN" json:"vault_token,omitempty"`
-	VaultMount   string `envconfig:"VAULT_TRANSIT_MOUNT" json:"vault_mount,omitempty"`
-	VaultKeyName string `envconfig:"VAULT_TRANSIT_KEY" json:"vault_key_name,omitempty"`
+	Provider     string     `envconfig:"KMS_PROVIDER" json:"provider"` // "local", "env", "vault", "mlkem", "hpke"
+	MasterKeyHex string     `envconfig:"KMS_MASTER_KEY" json:"master_key_hex,omitempty"`
+	MasterKeyEnv string     `envconfig:"KMS_MASTER_KEY_ENV" json:"master_key_env,omitempty"`
+	KDFSalt      []byte     `json:"kdf_salt,omitempty"`
+	VaultAddr    string     `envconfig:"VAULT_ADDR" json:"vault_addr,omitempty"`
+	VaultToken   string     `envconfig:"VAULT_TOKEN" json:"vault_token,omitempty"`
+	VaultMount   string     `envconfig:"VAULT_TRANSIT_MOUNT" json:"vault_mount,omitempty"`
+	VaultKeyName string     `envconfig:"VAULT_TRANSIT_KEY" json:"vault_key_name,omitempty"`
+	KEMAlgorithm string     `envconfig:"KMS_KEM_ALGORITHM" json:"kem_algorithm,omitempty"`
+	TLS          *TLSConfig `json:"tls,omitempty"`
 }
 
 // WrappedDEK holds a wrapped Data Encryption Key along with its wrapping KEK version ID.
@@ -89,13 +91,19 @@ func NewLocalKeyProviderFromSecret(secret string) (*LocalKeyProvider, error) {
 		return NewLocalKeyProvider(nil)
 	}
 	if decoded, err := hex.DecodeString(strings.TrimSpace(secret)); err == nil && len(decoded) == 32 {
+		defer ZeroizeBytes(decoded)
 		return NewLocalKeyProvider(decoded)
 	}
 	if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(secret)); err == nil && len(decoded) == 32 {
+		defer ZeroizeBytes(decoded)
 		return NewLocalKeyProvider(decoded)
 	}
-	sum := sha256.Sum256([]byte(secret))
-	return NewLocalKeyProvider(sum[:])
+	derived, err := DeriveKEKWithHKDF([]byte(secret), []byte(pqLocalKMSSalt), pqKDFDomainSeparator)
+	if err != nil {
+		return nil, err
+	}
+	defer ZeroizeBytes(derived)
+	return NewLocalKeyProvider(derived)
 }
 
 // ActiveKeyID runs the active key id operation.
@@ -163,21 +171,30 @@ type VaultTransitKeyProvider struct {
 
 // NewVaultTransitKeyProvider creates a HashiCorp Vault Transit KeyProvider.
 func NewVaultTransitKeyProvider(addr, token, mount, keyName string) (*VaultTransitKeyProvider, error) {
+	return NewVaultTransitKeyProviderWithTLS(addr, token, mount, keyName, nil)
+}
+
+// NewVaultTransitKeyProviderWithTLS creates a HashiCorp Vault Transit
+// KeyProvider configured with hybrid PQC TLS 1.3 transport and optional mTLS
+// client settings.
+func NewVaultTransitKeyProviderWithTLS(addr, token, mount, keyName string, tlsCfg *TLSConfig) (*VaultTransitKeyProvider, error) {
 	if addr == "" || keyName == "" {
 		return nil, errors.New("kms: vault addr and key_name are required")
 	}
 	if mount == "" {
 		mount = "transit"
 	}
+	httpClient, err := NewPQCHTTPClient(10*time.Second, tlsCfg)
+	if err != nil {
+		return nil, fmt.Errorf("kms: vault TLS transport: %w", err)
+	}
 	return &VaultTransitKeyProvider{
-		addr:     strings.TrimRight(addr, "/"),
-		token:    token,
-		mount:    strings.Trim(mount, "/"),
-		keyName:  keyName,
-		activeID: keyName,
-		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-		},
+		addr:       strings.TrimRight(addr, "/"),
+		token:      token,
+		mount:      strings.Trim(mount, "/"),
+		keyName:    keyName,
+		activeID:   keyName,
+		httpClient: httpClient,
 	}, nil
 }
 
@@ -290,6 +307,10 @@ func (v *VaultTransitKeyProvider) doVaultRequest(ctx context.Context, method, ur
 func NewKeyProviderFromConfig(cfg KMSConfig) (KeyProvider, error) {
 	switch strings.ToLower(cfg.Provider) {
 	case "", "local":
+		if len(cfg.KDFSalt) > 0 {
+			kp, _, err := NewLocalKeyProviderFromPassphrase(cfg.MasterKeyHex, cfg.KDFSalt)
+			return kp, err
+		}
 		return NewLocalKeyProviderFromSecret(cfg.MasterKeyHex)
 	case "env":
 		envVar := cfg.MasterKeyEnv
@@ -300,9 +321,13 @@ func NewKeyProviderFromConfig(cfg KMSConfig) (KeyProvider, error) {
 		if secret == "" {
 			return nil, fmt.Errorf("kms: environment variable %s is empty", envVar)
 		}
+		if len(cfg.KDFSalt) > 0 {
+			kp, _, err := NewLocalKeyProviderFromPassphrase(secret, cfg.KDFSalt)
+			return kp, err
+		}
 		return NewLocalKeyProviderFromSecret(secret)
 	case "vault":
-		return NewVaultTransitKeyProvider(cfg.VaultAddr, cfg.VaultToken, cfg.VaultMount, cfg.VaultKeyName)
+		return NewVaultTransitKeyProviderWithTLS(cfg.VaultAddr, cfg.VaultToken, cfg.VaultMount, cfg.VaultKeyName, cfg.TLS)
 	default:
 		return nil, fmt.Errorf("kms: unsupported provider %q", cfg.Provider)
 	}

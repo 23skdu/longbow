@@ -13,7 +13,8 @@ import (
 // default provider: durable, dependency-free, and easy to mount from a
 // Kubernetes Secret or a restricted host directory.
 type FileStore struct {
-	dir string
+	dir    string
+	sealer RecordSealer
 }
 
 var _ Store = (*FileStore)(nil)
@@ -56,9 +57,9 @@ func (s *FileStore) LoadAll(ctx context.Context) ([]StoredKey, error) {
 		if err != nil {
 			return nil, fmt.Errorf("secrets: read %s: %w", entry.Name(), err)
 		}
-		var key StoredKey
-		if err := json.Unmarshal(data, &key); err != nil {
-			return nil, fmt.Errorf("secrets: decode %s: %w", entry.Name(), err)
+		key, _, err := openStoredKey(ctx, s.sealer, entry.Name(), data)
+		if err != nil {
+			return nil, err
 		}
 		if err := ValidateKeyID(key.KeyID); err != nil {
 			return nil, err
@@ -81,6 +82,10 @@ func (s *FileStore) Put(ctx context.Context, key StoredKey) error {
 	if err != nil {
 		return err
 	}
+	payload, err := sealStoredKey(s.sealer, key, data)
+	if err != nil {
+		return err
+	}
 	// Write to a temporary file in the same directory, fsync it, then rename so
 	// a crash cannot leave a half-written credential record behind.
 	tmp, err := os.CreateTemp(s.dir, ".tmp-"+key.KeyID+"-")
@@ -93,7 +98,7 @@ func (s *FileStore) Put(ctx context.Context, key StoredKey) error {
 		_ = tmp.Close()
 		return fmt.Errorf("secrets: chmod temp file for %s: %w", key.KeyID, err)
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := tmp.Write(payload); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("secrets: write temp file for %s: %w", key.KeyID, err)
 	}

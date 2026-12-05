@@ -2,8 +2,8 @@ package security
 
 import (
 	"context"
+	"crypto/mldsa"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -102,7 +102,7 @@ type OAuthManager struct {
 	states       map[string]OAuthState
 	tokens       map[string]*SSOToken
 	sessionStore *SessionStore
-	key          *rsa.PrivateKey
+	signingKey   *mldsa.PrivateKey
 }
 
 // SessionStore represents a session store value.
@@ -129,9 +129,9 @@ func NewOAuthManager(config SSOConfig) (*OAuthManager, error) {
 		return nil, errors.New("OAuth client ID and secret are required")
 	}
 
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
-		return nil, fmt.Errorf("failed to generate RSA key: %w", err)
+		return nil, fmt.Errorf("failed to generate ML-DSA-65 key: %w", err)
 	}
 
 	mgr := &OAuthManager{
@@ -140,7 +140,7 @@ func NewOAuthManager(config SSOConfig) (*OAuthManager, error) {
 		states:       make(map[string]OAuthState),
 		tokens:       make(map[string]*SSOToken),
 		sessionStore: NewSessionStore(),
-		key:          key,
+		signingKey:   key,
 	}
 
 	for _, provider := range config.Providers {
@@ -516,55 +516,82 @@ func (c *Claims) Valid() error {
 	return nil
 }
 
-// TokenGenerator represents a token generator value.
+// TokenGenerator generates and verifies ML-DSA-65 signed session tokens.
 type TokenGenerator struct {
-	privateKey *rsa.PrivateKey
+	signingKey *mldsa.PrivateKey
 	issuer     string
 	audience   string
 }
 
-// NewTokenGenerator constructs a new TokenGenerator.
+// NewTokenGenerator constructs a new TokenGenerator backed by an ephemeral
+// NIST FIPS 204 ML-DSA-65 signing key.
 func NewTokenGenerator(issuer, audience string) (*TokenGenerator, error) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to generate ML-DSA-65 signing key: %w", err)
 	}
 	return &TokenGenerator{
-		privateKey: key,
+		signingKey: key,
 		issuer:     issuer,
 		audience:   audience,
 	}, nil
 }
 
-// GenerateToken runs the generate token operation.
+// GenerateToken mints a signed ML-DSA-65 token encoding the supplied claims.
 func (g *TokenGenerator) GenerateToken(claims Claims) (string, error) {
+	if g == nil || g.signingKey == nil {
+		return "", errors.New("token generator is not initialized")
+	}
 	claims.Iss = g.issuer
 	claims.Aud = g.audience
 	claims.Iat = time.Now().Unix()
 	claims.Exp = time.Now().Add(time.Hour).Unix()
 	claims.Nbf = claims.Iat
 
-	tokenString, err := json.Marshal(claims)
+	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", err
 	}
+	sig, err := g.signingKey.Sign(rand.Reader, payload, nil)
+	if err != nil {
+		return "", fmt.Errorf("sign token: %w", err)
+	}
 
-	encoded := base64.RawURLEncoding.EncodeToString(tokenString)
-	return encoded, nil
+	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-// ValidateToken runs the validate token operation.
+// ValidateToken verifies the ML-DSA-65 token signature, issuer/audience bindings,
+// and validity window, returning the decoded Claims.
 func (g *TokenGenerator) ValidateToken(tokenString string) (*Claims, error) {
-	decoded, err := base64.RawURLEncoding.DecodeString(tokenString)
+	if g == nil || g.signingKey == nil {
+		return nil, ErrInvalidToken
+	}
+	parts := strings.Split(tokenString, ".")
+	if len(parts) != 2 {
+		return nil, ErrInvalidToken
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return nil, err
+		return nil, ErrInvalidToken
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, ErrInvalidToken
+	}
+	if err := mldsa.Verify(g.signingKey.PublicKey(), payload, sig, nil); err != nil {
+		return nil, ErrInvalidToken
 	}
 
 	var claims Claims
-	if err := json.Unmarshal(decoded, &claims); err != nil {
-		return nil, err
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return nil, ErrInvalidToken
 	}
-
+	if g.issuer != "" && claims.Iss != g.issuer {
+		return nil, ErrInvalidToken
+	}
+	if g.audience != "" && claims.Aud != g.audience {
+		return nil, ErrInvalidToken
+	}
 	if err := claims.Valid(); err != nil {
 		return nil, err
 	}

@@ -36,11 +36,27 @@ func TestEncryptionConfigValidate(t *testing.T) {
 	})
 
 	t.Run("unsupported provider", func(t *testing.T) {
-		cfg := EncryptionConfig{Enabled: true, Provider: "vault", MasterKey: encryptionTestKeyHex()}
+		cfg := EncryptionConfig{Enabled: true, Provider: "unsupported-kms", MasterKey: encryptionTestKeyHex()}
 		err := cfg.Validate()
 		require.Error(t, err)
 		require.True(t, errors.Is(err, ErrUnsupportedKMSProvider))
 		require.NotContains(t, err.Error(), cfg.MasterKey)
+	})
+
+	t.Run("vault validation", func(t *testing.T) {
+		cfg := EncryptionConfig{Enabled: true, Provider: "vault", VaultToken: "super-secret-token"}
+		err := cfg.Validate()
+		require.ErrorIs(t, err, ErrInvalidVaultKMSConfig)
+		require.NotContains(t, err.Error(), cfg.VaultToken)
+
+		cfg.VaultAddr = "https://vault.internal:8200"
+		cfg.VaultKeyName = "longbow"
+		require.NoError(t, cfg.Validate())
+	})
+
+	t.Run("env provider validation", func(t *testing.T) {
+		cfg := EncryptionConfig{Enabled: true, Provider: "env", MasterKeyEnv: "LONGBOW_MASTER_KEY"}
+		require.NoError(t, cfg.Validate())
 	})
 
 	t.Run("local with key", func(t *testing.T) {

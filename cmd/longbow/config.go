@@ -173,6 +173,15 @@ type Config struct {
 	EncryptionAtRest         bool          `envconfig:"ENCRYPTION_AT_REST" default:"false"`
 	KMSProvider              string        `envconfig:"KMS_PROVIDER" default:"local"`
 	KMSMasterKey             string        `envconfig:"KMS_MASTER_KEY" default:""`
+	KMSMasterKeyEnv          string        `envconfig:"KMS_MASTER_KEY_ENV" default:""`
+	KMSVaultAddr             string        `envconfig:"KMS_VAULT_ADDR" default:""`
+	KMSVaultToken            string        `envconfig:"KMS_VAULT_TOKEN" default:""`
+	KMSVaultMount            string        `envconfig:"KMS_VAULT_MOUNT" default:"transit"`
+	KMSVaultKeyName          string        `envconfig:"KMS_VAULT_KEY_NAME" default:""`
+	PQCEnabled               bool          `envconfig:"PQC_ENABLED" default:"false"`
+	PQCStrict                bool          `envconfig:"PQC_STRICT" default:"false"`
+	PQCKEMAlgorithm          string        `envconfig:"PQC_KEM_ALGORITHM" default:"mlkem768"`
+	PQCSignatureAlgorithm    string        `envconfig:"PQC_SIGNATURE_ALGORITHM" default:"mldsa65"`
 	OIDCEnabled              bool          `envconfig:"OIDC_ENABLED" default:"false"`
 	OIDCIssuers              string        `envconfig:"OIDC_ISSUERS" default:""`
 }

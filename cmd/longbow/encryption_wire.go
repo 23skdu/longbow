@@ -12,9 +12,16 @@ import (
 // encryption configuration. The master key is carried in memory only.
 func storageEncryptionConfig(cfg *Config) storage.EncryptionConfig {
 	return storage.EncryptionConfig{
-		Enabled:   cfg.EncryptionAtRest,
-		Provider:  cfg.KMSProvider,
-		MasterKey: cfg.KMSMasterKey,
+		Enabled:         cfg.EncryptionAtRest,
+		Provider:        cfg.KMSProvider,
+		MasterKey:       cfg.KMSMasterKey,
+		MasterKeyEnv:    cfg.KMSMasterKeyEnv,
+		VaultAddr:       cfg.KMSVaultAddr,
+		VaultToken:      cfg.KMSVaultToken,
+		VaultMount:      cfg.KMSVaultMount,
+		VaultKeyName:    cfg.KMSVaultKeyName,
+		PQCEnabled:      cfg.PQCEnabled,
+		PQCKEMAlgorithm: cfg.PQCKEMAlgorithm,
 	}
 }
 

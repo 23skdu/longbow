@@ -79,7 +79,8 @@ func NewGCPStore(ctx context.Context, cfg GCPConfig) (*GCPStore, error) {
 	}
 	client := cfg.Client
 	if client == nil {
-		client = oauth2.NewClient(ctx, ts)
+		pqcCtx := context.WithValue(ctx, oauth2.HTTPClient, newPQCHTTPClient(defaultHTTPTimeout))
+		client = oauth2.NewClient(pqcCtx, ts)
 	}
 	baseURL := cfg.BaseURL
 	if baseURL == "" {

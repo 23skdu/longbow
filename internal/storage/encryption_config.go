@@ -15,19 +15,31 @@ var (
 	ErrEncryptionMasterKeyRequired = errors.New("storage: LONGBOW_KMS_MASTER_KEY is required when encryption at rest is enabled with the local KMS provider")
 	// ErrUnsupportedKMSProvider indicates an encryption provider that cannot be configured from LONGBOW_* settings.
 	ErrUnsupportedKMSProvider = errors.New("storage: unsupported KMS provider for encryption at rest")
+	// ErrInvalidVaultKMSConfig indicates Vault Transit encryption was enabled without required endpoint/key settings.
+	ErrInvalidVaultKMSConfig = errors.New("storage: LONGBOW_KMS_VAULT_ADDR and LONGBOW_KMS_VAULT_KEY_NAME are required for vault KMS provider")
 )
 
 // EncryptionConfig is the storage-facing subset of the server encryption settings.
-// MasterKey is never included in errors or log messages.
+// Secret fields (MasterKey, VaultToken) are never included in errors or log messages.
 type EncryptionConfig struct {
-	Enabled   bool
-	Provider  string
-	MasterKey string
+	Enabled         bool
+	Provider        string
+	MasterKey       string
+	MasterKeyEnv    string
+	KDFSalt         []byte
+	VaultAddr       string
+	VaultToken      string
+	VaultMount      string
+	VaultKeyName    string
+	PQCEnabled      bool
+	PQCKEMAlgorithm string
+	TLS             *security.TLSConfig
 }
 
-// String redacts the master key so accidental logging cannot expose it.
+// String redacts secrets so accidental logging cannot expose them.
 func (c EncryptionConfig) String() string {
-	return fmt.Sprintf("EncryptionConfig{Enabled:%t Provider:%q MasterKey:<redacted>}", c.Enabled, c.NormalizedProvider())
+	return fmt.Sprintf("EncryptionConfig{Enabled:%t Provider:%q PQC:%t MasterKey:<redacted> VaultToken:<redacted>}",
+		c.Enabled, c.NormalizedProvider(), c.PQCEnabled)
 }
 
 // NormalizedProvider returns the canonical provider name (local by default).
@@ -46,14 +58,21 @@ func (c EncryptionConfig) Validate() error {
 	if !c.Enabled {
 		return nil
 	}
-	if strings.TrimSpace(c.MasterKey) == "" {
-		return ErrEncryptionMasterKeyRequired
-	}
 	switch c.NormalizedProvider() {
 	case "local":
+		if strings.TrimSpace(c.MasterKey) == "" {
+			return ErrEncryptionMasterKeyRequired
+		}
+		return nil
+	case "env":
+		return nil
+	case "vault":
+		if strings.TrimSpace(c.VaultAddr) == "" || strings.TrimSpace(c.VaultKeyName) == "" {
+			return ErrInvalidVaultKMSConfig
+		}
 		return nil
 	default:
-		return fmt.Errorf("%w: %q (supported: local)", ErrUnsupportedKMSProvider, c.NormalizedProvider())
+		return fmt.Errorf("%w: %q (supported: local, env, vault)", ErrUnsupportedKMSProvider, c.NormalizedProvider())
 	}
 }
 
@@ -69,6 +88,14 @@ func NewCipherEngineFromConfig(ctx context.Context, cfg EncryptionConfig) (*Ciph
 	kp, err := security.NewKeyProviderFromConfig(security.KMSConfig{
 		Provider:     cfg.NormalizedProvider(),
 		MasterKeyHex: cfg.MasterKey,
+		MasterKeyEnv: cfg.MasterKeyEnv,
+		KDFSalt:      cfg.KDFSalt,
+		VaultAddr:    cfg.VaultAddr,
+		VaultToken:   cfg.VaultToken,
+		VaultMount:   cfg.VaultMount,
+		VaultKeyName: cfg.VaultKeyName,
+		KEMAlgorithm: cfg.PQCKEMAlgorithm,
+		TLS:          cfg.TLS,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("storage: failed to initialize %s KMS provider: %w", cfg.NormalizedProvider(), err)

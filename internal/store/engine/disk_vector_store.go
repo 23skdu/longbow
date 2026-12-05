@@ -84,7 +84,7 @@ func NewDiskVectorStoreWithConfig(path string, dim int, useUring, useDirect bool
 func (dvs *DiskVectorStore) SetTieredConfig(remote storage.RemoteStorage, cacheMB int) {
 	dvs.mu.Lock()
 	defer dvs.mu.Unlock()
-	dvs.remote = remote
+	dvs.remote = WrapRemoteStorageIfEncrypted(remote, "disk-vectors")
 	if cacheMB > 0 {
 		dvs.blockCache = storage.NewLRUCache(int64(cacheMB) * 1024 * 1024)
 	}

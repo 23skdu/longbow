@@ -134,6 +134,7 @@ type S3Backend struct {
 	transport  *http.Transport
 	httpClient *http.Client
 
+	mu                sync.RWMutex
 	encryptionMode    string
 	sseKMSKeyID       string
 	serverSideEnc     string
@@ -289,6 +290,13 @@ func (b *S3Backend) GetHTTPClient() *http.Client {
 	return b.httpClient
 }
 
+// ObjectVersion returns the version ID of the most recently written object, if available.
+func (b *S3Backend) ObjectVersion() string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.lastObjectVersion
+}
+
 // Bucket runs the bucket operation.
 func (b *AsyncS3Backend) Bucket() string { return b.S3Backend.Bucket() }
 
@@ -366,17 +374,50 @@ func (b *S3Backend) WriteSnapshotFile(ctx context.Context, name, ext string, r i
 	// Simple upload for now. For large files (multipart), we'd need size or Manager.
 	// Assuming io.Reader is streamable.
 
-	_, err := b.client.PutObject(ctx, &s3.PutObjectInput{
+	putInput := &s3.PutObjectInput{
 		Bucket:      aws.String(b.bucket),
 		Key:         aws.String(key),
 		Body:        r,
 		ContentType: aws.String(contentType),
-	})
+	}
+	b.applyServerSideEncryption(putInput)
+
+	out, err := b.client.PutObject(ctx, putInput)
 	if err != nil {
 		return NewS3Error("upload", b.bucket, name, err)
 	}
+	if out != nil && out.VersionId != nil {
+		b.mu.Lock()
+		b.lastObjectVersion = aws.ToString(out.VersionId)
+		b.mu.Unlock()
+	}
 
 	return nil
+}
+
+func (b *S3Backend) applyServerSideEncryption(input *s3.PutObjectInput) {
+	if input == nil {
+		return
+	}
+	switch {
+	case strings.EqualFold(b.serverSideEnc, string(types.ServerSideEncryptionAwsKms)):
+		input.ServerSideEncryption = types.ServerSideEncryptionAwsKms
+	case strings.EqualFold(b.serverSideEnc, string(types.ServerSideEncryptionAes256)):
+		input.ServerSideEncryption = types.ServerSideEncryptionAes256
+	case b.encryptionMode == "sse-kms", b.encryptionMode == "aws:kms", b.encryptionMode == "kms":
+		input.ServerSideEncryption = types.ServerSideEncryptionAwsKms
+	case b.encryptionMode == "sse-s3", b.encryptionMode == "aes256":
+		input.ServerSideEncryption = types.ServerSideEncryptionAes256
+	}
+	if b.sseKMSKeyID != "" {
+		if input.ServerSideEncryption == "" {
+			input.ServerSideEncryption = types.ServerSideEncryptionAwsKms
+		}
+		input.SSEKMSKeyId = aws.String(b.sseKMSKeyID)
+	}
+	if b.bucketKeyEnabled {
+		input.BucketKeyEnabled = aws.Bool(true)
+	}
 }
 
 // WriteSnapshotAsync queues a snapshot for background upload

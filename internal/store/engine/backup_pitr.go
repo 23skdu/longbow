@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -91,36 +90,7 @@ func nextUniqueBackupID(datasetName string) string {
 
 // NewSnapshotBackendForURI resolves a storage.SnapshotBackend from local directory, file://, s3://, or gs:// URI (Item 4.2).
 func NewSnapshotBackendForURI(ctx context.Context, dest string) (storage.SnapshotBackend, error) {
-	if dest == "" {
-		return nil, errors.New("backup destination is empty")
-	}
-	if strings.HasPrefix(dest, "s3://") {
-		u, err := url.Parse(dest)
-		if err != nil {
-			return nil, fmt.Errorf("invalid s3 URI: %w", err)
-		}
-		return storage.NewS3Backend(&storage.S3BackendConfig{
-			Bucket:          u.Host,
-			Prefix:          strings.TrimPrefix(u.Path, "/"),
-			AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
-			SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
-			Region:          os.Getenv("AWS_REGION"),
-			Endpoint:        os.Getenv("AWS_ENDPOINT_URL"),
-			UsePathStyle:    os.Getenv("AWS_ENDPOINT_URL") != "",
-		})
-	}
-	if strings.HasPrefix(dest, "gs://") {
-		u, err := url.Parse(dest)
-		if err != nil {
-			return nil, fmt.Errorf("invalid gs URI: %w", err)
-		}
-		return storage.NewGCSBackend(ctx, &storage.GCSBackendConfig{
-			Bucket: u.Host,
-			Prefix: strings.TrimPrefix(u.Path, "/"),
-		})
-	}
-	dir := strings.TrimPrefix(dest, "file://")
-	return storage.NewFileSnapshotBackend(dir)
+	return NewSnapshotBackendForURIWithConfig(ctx, dest, BackupConfig{})
 }
 
 // SnapshotEncryption describes encryption-at-rest attestation embedded in a snapshot manifest.
@@ -426,7 +396,7 @@ func (vs *VectorStore) CreateOnlineBackup(ctx context.Context, datasetName, dest
 	vs.backupManager.mu.Unlock()
 
 	if destination != "" {
-		backend, err := NewSnapshotBackendForURI(ctx, destination)
+		backend, err := NewSnapshotBackendForURIWithConfig(ctx, destination, vs.backupManager.config)
 		if err != nil {
 			return BackupMetadata{}, err
 		}
@@ -447,6 +417,7 @@ func (vs *VectorStore) CreateOnlineBackup(ctx context.Context, datasetName, dest
 	} else if vs.backupManager.backupDir != "" {
 		backend, err := storage.NewFileSnapshotBackend(vs.backupManager.backupDir)
 		if err == nil {
+			backend = WrapSnapshotBackendIfEncrypted(backend)
 			_ = backend.WriteSnapshotFile(ctx, backupID, ".tar.gz", bytes.NewReader(archiveBytes))
 		}
 	}
@@ -500,6 +471,9 @@ func (vs *VectorStore) RestoreWithPITR(ctx context.Context, cfg PITRConfig) (Res
 	if len(archiveBytes) >= 2 && archiveBytes[0] == 0x1f && archiveBytes[1] == 0x8b {
 		manifest, files, err := ParseAndVerifySnapshotArchive(archiveBytes)
 		if err != nil {
+			return report, err
+		}
+		if err := VerifyBackupCrypto(vs.backupManager, cfg.BackupID, manifest); err != nil {
 			return report, err
 		}
 		report.ChecksumsVerified = true

@@ -3,7 +3,9 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/storage"
@@ -11,11 +13,43 @@ import (
 	"google.golang.org/api/option"
 )
 
+// GCSRemoteOptions configures CMEK / encryption-at-rest settings for GCSRemoteStorage.
+type GCSRemoteOptions struct {
+	EncryptionMode    string
+	CMEKKeyID         string
+	RequireEncryption bool
+}
+
+// Validate validates remote encryption configuration for GCSRemoteStorage.
+func (o GCSRemoteOptions) Validate() error {
+	mode := strings.ToLower(strings.TrimSpace(o.EncryptionMode))
+	if mode == "" {
+		mode = "none"
+	}
+	switch mode {
+	case "none", "plaintext":
+		if o.RequireEncryption {
+			return errors.New("storage: GCS remote encryption is required but no approved mode is configured")
+		}
+	case "client":
+	case "cmek", "kms":
+		if strings.TrimSpace(o.CMEKKeyID) == "" {
+			return errors.New("storage: GCS CMEK requires CMEKKeyID")
+		}
+	default:
+		return fmt.Errorf("storage: unsupported GCS remote encryption mode %q", o.EncryptionMode)
+	}
+	return nil
+}
+
 // GCSRemoteStorage is a GCP Cloud Storage implementation of RemoteStorage.
 type GCSRemoteStorage struct {
-	client     *storage.Client
-	bucket     *storage.BucketHandle
-	bucketName string
+	client            *storage.Client
+	bucket            *storage.BucketHandle
+	bucketName        string
+	encryptionMode    string
+	cmekKeyID         string
+	requireEncryption bool
 }
 
 var _ RemoteStorage = (*GCSRemoteStorage)(nil)
@@ -26,16 +60,38 @@ func (g *GCSRemoteStorage) Bucket() string { return g.bucketName }
 // Provider returns the remote storage provider label.
 func (g *GCSRemoteStorage) Provider() string { return "gcs" }
 
+// ConfigureEncryption sets provider-managed CMEK options on GCSRemoteStorage.
+func (g *GCSRemoteStorage) ConfigureEncryption(opt GCSRemoteOptions) error {
+	if err := opt.Validate(); err != nil {
+		return err
+	}
+	g.encryptionMode = strings.ToLower(strings.TrimSpace(opt.EncryptionMode))
+	g.cmekKeyID = strings.TrimSpace(opt.CMEKKeyID)
+	g.requireEncryption = opt.RequireEncryption
+	return nil
+}
+
 // NewGCSRemoteStorage constructs a GCS-backed RemoteStorage.
 func NewGCSRemoteStorage(ctx context.Context, bucketName string, opts ...option.ClientOption) (*GCSRemoteStorage, error) {
+	return NewGCSRemoteStorageWithOptions(ctx, bucketName, GCSRemoteOptions{}, opts...)
+}
+
+// NewGCSRemoteStorageWithOptions constructs a GCS-backed RemoteStorage with CMEK options.
+func NewGCSRemoteStorageWithOptions(ctx context.Context, bucketName string, encOpt GCSRemoteOptions, opts ...option.ClientOption) (*GCSRemoteStorage, error) {
+	if err := encOpt.Validate(); err != nil {
+		return nil, err
+	}
 	client, err := storage.NewClient(ctx, opts...)
 	if err != nil {
 		return nil, err
 	}
 	return &GCSRemoteStorage{
-		client:     client,
-		bucket:     client.Bucket(bucketName),
-		bucketName: bucketName,
+		client:            client,
+		bucket:            client.Bucket(bucketName),
+		bucketName:        bucketName,
+		encryptionMode:    strings.ToLower(strings.TrimSpace(encOpt.EncryptionMode)),
+		cmekKeyID:         strings.TrimSpace(encOpt.CMEKKeyID),
+		requireEncryption: encOpt.RequireEncryption,
 	}, nil
 }
 
@@ -51,8 +107,15 @@ func (g *GCSRemoteStorage) Put(ctx context.Context, key string, r io.Reader) err
 	op := "put"
 	status := "success"
 
+	if g.requireEncryption && (g.encryptionMode == "" || g.encryptionMode == "none" || g.encryptionMode == "plaintext") {
+		return errors.New("storage: GCS remote encryption required on object write")
+	}
+
 	obj := g.bucket.Object(key)
 	writer := obj.NewWriter(ctx)
+	if g.cmekKeyID != "" {
+		writer.KMSKeyName = g.cmekKeyID
+	}
 
 	// We copy bytes from io.Reader to the GCS streaming writer.
 	uploaded, err := io.Copy(writer, r)

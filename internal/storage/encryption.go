@@ -563,6 +563,14 @@ func (s *EncryptedSnapshotBackend) Bucket() string { return s.inner.Bucket() }
 // Prefix runs the prefix operation.
 func (s *EncryptedSnapshotBackend) Prefix() string { return s.inner.Prefix() }
 
+// ObjectVersion returns the remote object version captured by the wrapped backend, if supported.
+func (s *EncryptedSnapshotBackend) ObjectVersion() string {
+	if ov, ok := s.inner.(interface{ ObjectVersion() string }); ok {
+		return ov.ObjectVersion()
+	}
+	return ""
+}
+
 // GetHTTPTransport returns the http transport.
 func (s *EncryptedSnapshotBackend) GetHTTPTransport() *http.Transport {
 	return s.inner.GetHTTPTransport()

@@ -117,9 +117,6 @@ func gcsCMEKKeyID(cfg *GCSBackendConfig) string {
 // ObjectVersion returns the version ID of the most recently written object, if available.
 func (b *GCSBackend) ObjectVersion() string { return b.lastObjectVersion }
 
-// ObjectVersion returns the version ID of the most recently written object, if available.
-func (b *S3Backend) ObjectVersion() string { return b.lastObjectVersion }
-
 // WriteSnapshotFile runs the write snapshot file operation.
 func (b *GCSBackend) WriteSnapshotFile(ctx context.Context, name, ext string, r io.Reader) error {
 	key := buildGCSKeyWithExt(b.prefix, name, ext)

@@ -100,6 +100,89 @@ Deliverables:
 Exit criterion: full `go test -race ./...` and `go test ./...` pass in CI without
 manual timeout overrides.
 
+## P2 — Migrate cryptography, backups, transport, and identity to NIST PQC
+
+Longbow currently relies on classical asymmetric primitives (`RSA-2048`, `ECDSA`,
+`ECDH`/`X25519`) in TLS, OIDC/JWT validation, S3/GCS KMS transport, and token
+generation, alongside SHA-256 integrity hashes and unencrypted internal cluster
+paths. Go 1.27 ships native FIPS 203 (`crypto/mlkem`), FIPS 204 (`crypto/mldsa`),
+hybrid HPKE (`crypto/hpke`), TLS 1.3 hybrid key exchange (`X25519MLKEM768`,
+`SecP256r1MLKEM768`, `SecP384r1MLKEM1024`), `crypto/hkdf`, and `crypto/sha3`,
+enabling an incremental transition to NIST Post-Quantum Cryptography (PQC) and
+CNSA 2.0 baselines without external C dependencies.
+
+Planning phases and deliverables:
+
+1. **Close classical wiring gaps and harden symmetric key handling (`internal/storage`, `internal/security`, `internal/store/engine`)**:
+   - Wire `S3Backend.WriteSnapshotFile` to forward configured `ServerSideEncryption`,
+     `SSEKMSKeyId`, and `BucketKeyEnabled` headers on `PutObjectInput`, and update
+     `NewSnapshotBackendForURI` and `DiskVectorStore` tiered `RemoteStorage` offload to
+     wrap `s3://` and `gs://` targets in `EncryptedSnapshotBackend` / `EncryptedRemoteStorage`
+     when `DefaultCipherEngine()` is active.
+   - Allow `provider: "vault"` in `storage.EncryptionConfig.Validate()` so
+     `VaultTransitKeyProvider` is selectable from `LONGBOW_*` config; replace the
+     unsalted `sha256.Sum256` passphrase KDF in `NewLocalKeyProviderFromSecret` with
+     `crypto/hkdf` (SHA-384) for high-entropy keys and `crypto/pbkdf2` for
+     passphrases; zeroize cached/unwrapped DEKs on close/rotation; and encrypt
+     `secrets.FileStore` records at rest when encryption is enabled.
+   - Fix unsigned token serialization in `security.TokenGenerator` and replace
+     hardcoded `insecure.NewCredentials()` internal gRPC connections (`PeerReplicator`,
+     `FlightClientPool`, `internal/mesh/sync`) and unauthenticated UDP `mesh.Gossip`
+     traffic with authenticated TLS/AEAD channels.
+
+2. **Introduce `LBE2` streaming envelopes and FIPS 203 ML-KEM / HPKE key wrapping for S3 and GCS backups (`internal/storage`, `internal/security`)**:
+   - Version `CipherEngine` from `LBE1` to `LBE2` supporting chunked streaming
+     `AES-256-GCM` AEAD (removing full-object `io.ReadAll` buffering in
+     `EncryptedRemoteStorage`) and algorithm-agile envelope headers (`cipher_id`,
+     `kem_id`, `kdf_id`, `aad_version`).
+   - Add an `MLKEMKeyProvider` / hybrid escrow wrapper using `crypto/mlkem`
+     (`ML-KEM-768` / `ML-KEM-1024`) and `crypto/hpke` (`MLKEM768X25519`,
+     `MLKEM1024P384` with `HKDFSHA384` and `AES256GCM`) so S3/GCS backup DEKs can be
+     wrapped against Harvest-Now-Decrypt-Later (HNDL) threats under Longbow-owned
+     hybrid public keys in addition to cloud KMS (AWS SSE-KMS / GCP CMEK).
+   - Extend `SnapshotManifest`, `BackupMetadata`, `RestoreVerificationReport`, and
+     `MigrateRemoteObjectToEncrypted` / `ReencryptRemoteObject` to attest PQC
+     envelope metadata and support offline `LBE1` -> `LBE2` re-wrapping/migration
+     while keeping `LBE1` readable for existing backups.
+
+3. **Enforce hybrid PQC TLS 1.3 across gRPC, HTTP, cloud SDKs, and mesh (`internal/security/tls.go`, `internal/mesh`, `client/`)**:
+   - Default `TLSMinVersion` to TLS 1.3 (`tls.VersionTLS13`) for PQC-strict profiles,
+     configure `CurvePreferences` prioritizing `tls.X25519MLKEM768`,
+     `tls.SecP256r1MLKEM768`, and `tls.SecP384r1MLKEM1024` across `CertReloader`,
+     `BuildClientTLSConfig`, `discovery_k8s.go`, and shared `http.Transport`
+     instances (`S3Backend`, `GCSBackend`, Vault, AWS/GCP Secrets, `OIDCManager`),
+     and fail closed on classical-only handshakes when `LONGBOW_PQC_STRICT=true`.
+   - Export Prometheus telemetry tracking negotiated TLS `CurveID` / hybrid KEM
+     adoption and certificate rotation without connection drops.
+
+4. **Adopt FIPS 204 ML-DSA signatures and CNSA 2.0 / SHA-384+ integrity (`crypto/mldsa`, `crypto/sha3`, `internal/security/`, `internal/store/`)**:
+   - Sign `SnapshotManifest` archives, remote backup manifests, audit log
+     checkpoints, and internal session tokens using `crypto/mldsa` (`ML-DSA-65` /
+     `ML-DSA-87`, or dual ECDSA + ML-DSA where classical verification is still
+     required).
+   - Upgrade integrity digests (`BackupManager`, `SnapshotManifest.FileChecksums`,
+     `MerkleTree`, `computeReplicationChecksum`, and salted HMAC/SHA-384 RBAC API key
+     digests) from `SHA-256` to `SHA-384` / `SHA3-384` (`>= 192-bit` quantum
+     collision security).
+   - Extend `OIDCManager.allowedAlgs` and JWKS key parsing to accept PQC JOSE
+     signing algorithms alongside `RS256`/`ES256`, and add X.509 PQC certificate
+     support (`FIPS 204` `ML-DSA` / `FIPS 205` `SLH-DSA`) as `crypto/x509` and cloud
+     PKI/KMS providers ship standardized OIDs.
+
+5. **PQC verification, performance benchmarking, and release gates (`tests/`, `scripts/`, `docs/`)**:
+   - Add round-trip, downgrade-rejection, AAD-tamper, and fuzz tests for `LBE1`/`LBE2`
+     migration, `ML-KEM`/`HPKE` DEK wrapping, `ML-DSA` manifest/token signatures, and
+     TLS 1.3 `X25519MLKEM768` handshakes.
+   - Measure encapsulation, signing, and streaming AEAD throughput overhead in
+     `make perf-check`, wire `LONGBOW_PQC_STRICT` soak coverage into CI, and update
+     [`security-compliance.md`](security-compliance.md) and [`deploy.md`](deploy.md).
+
+Exit criterion: every S3/GCS remote backup, local WAL/spill/snapshot, internal
+gRPC/HTTP/mesh link, secret file, and signed manifest/token protects confidentiality
+with `>= 256-bit` symmetric / `>= 192-bit` quantum collision strength and hybrid NIST
+PQC key exchange/signatures (`FIPS 203` / `FIPS 204`), with zero unencrypted
+internal channels and backward-compatible `LBE1` -> `LBE2` migration verified by CI.
+
 ## Deferred and explicitly out of scope
 
 - Publishing `darwin/arm64` OCI images: Docker images are Linux artifacts; the

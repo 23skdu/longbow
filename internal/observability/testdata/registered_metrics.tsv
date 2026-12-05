@@ -29,6 +29,7 @@ longbow_arrow_memory_used_bytes	allocator
 longbow_auto_quantize_engaged_total	dataset
 longbow_auto_spill_to_disk_engaged_total	dataset
 longbow_average_vector_norm	
+longbow_aws_iam_federation_total	mechanism,outcome
 longbow_batch_distance_batch_size	
 longbow_batch_distance_calls_total	
 longbow_batch_distance_compute_duration_seconds	
@@ -569,6 +570,10 @@ longbow_popcnt_distance_ops_total
 longbow_pq_encoding_duration_seconds	dataset,vector_count
 longbow_pq_operations_total	dataset,operation,status
 longbow_pq_training_duration_seconds	dataset,dimension,subspaces
+longbow_pqc_envelope_ops_total	op,status,version
+longbow_pqc_kem_ops_total	kem,op,status
+longbow_pqc_sig_ops_total	alg,op,status
+longbow_pqc_tls_handshakes_total	curve,role,status
 longbow_prefetch_operations_total	
 longbow_proxy_request_latency_seconds	method
 longbow_proxy_requests_forwarded_total	method,status

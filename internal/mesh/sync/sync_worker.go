@@ -13,12 +13,12 @@ import (
 
 	"github.com/23skdu/longbow/internal/mesh"
 	"github.com/23skdu/longbow/internal/metrics"
+	"github.com/23skdu/longbow/internal/security"
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/flight"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 // SyncStore defines the interface required by SyncWorker to interact with the local store.
@@ -45,10 +45,29 @@ const (
 type SyncWorker struct {
 	store  SyncStore
 	logger zerolog.Logger
+	tlsCfg security.TLSConfig
 
 	peers  map[string]*PeerState
 	mu     sync.RWMutex
 	stopCh chan struct{}
+}
+
+// SetTLSConfig configures TLS/mTLS and PQC strict settings for peer sync connections.
+func (w *SyncWorker) SetTLSConfig(cfg security.TLSConfig) {
+	w.mu.Lock()
+	w.tlsCfg = cfg
+	w.mu.Unlock()
+}
+
+func (w *SyncWorker) dialPeer(addr string) (*grpc.ClientConn, error) {
+	w.mu.RLock()
+	tlsCfg := w.tlsCfg
+	w.mu.RUnlock()
+	dialOpt, err := security.GRPCDialOption(tlsCfg)
+	if err != nil {
+		return nil, err
+	}
+	return grpc.NewClient(addr, dialOpt)
 }
 
 // PeerState represents a peer state value.
@@ -157,7 +176,7 @@ func (w *SyncWorker) syncPeer(p *PeerState) error {
 		Msg("Syncing with peer")
 
 	// 2. Connect to peer
-	conn, err := grpc.NewClient(p.Addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := w.dialPeer(p.Addr)
 	if err != nil {
 		return err
 	}
@@ -257,7 +276,7 @@ func (w *SyncWorker) syncPeer(p *PeerState) error {
 }
 
 func (w *SyncWorker) fetchRemoteMerkleRoot(addr, dataset string) ([32]byte, error) {
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := w.dialPeer(addr)
 	if err != nil {
 		return [32]byte{}, err
 	}

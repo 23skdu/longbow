@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/23skdu/longbow/internal/metrics"
+	"github.com/23skdu/longbow/internal/security"
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/flight"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 // ReplicatorConfig holds configuration for peer replication
@@ -24,6 +24,7 @@ type ReplicatorConfig struct {
 	AsyncBufferSize      int
 	QuorumSize           int
 	CircuitBreakerConfig CircuitBreakerConfig
+	TLSConfig            security.TLSConfig
 }
 
 // DefaultReplicatorConfig returns sensible defaults
@@ -231,8 +232,12 @@ func (r *PeerReplicator) sendToPeer(ctx context.Context, peer *ReplicatorPeerInf
 	defer cancel()
 
 	// Connect to peer
+	dialOpt, err := security.GRPCDialOption(r.config.TLSConfig)
+	if err != nil {
+		return fmt.Errorf("failed building peer TLS dial option for %s: %w", peer.ID, err)
+	}
 	conn, err := grpc.DialContext(timeoutCtx, peer.Address, //nolint:staticcheck
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		dialOpt,
 		grpc.WithBlock(), //nolint:staticcheck
 	)
 	if err != nil {

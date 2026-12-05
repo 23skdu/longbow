@@ -49,6 +49,7 @@ type Config struct {
 	GossipDiscovery     string        `envconfig:"GOSSIP_DISCOVERY_PROVIDER" default:"static"` // static, k8s, dns
 	GossipStaticPeers   string        `envconfig:"GOSSIP_STATIC_PEERS" default:""`             // Comma separated
 	GossipDNSRecord     string        `envconfig:"GOSSIP_DNS_RECORD" default:""`
+	GossipEncryptionKey string        `envconfig:"GOSSIP_ENCRYPTION_KEY" default:""`
 
 	// Storage Configuration
 	StorageAsyncFsync     bool    `envconfig:"STORAGE_ASYNC_FSYNC" default:"true"`

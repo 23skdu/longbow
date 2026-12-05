@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/23skdu/longbow/internal/metrics"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -26,6 +28,8 @@ type TLSConfig struct {
 	MinVersion        string        `envconfig:"TLS_MIN_VERSION" json:"min_version"` // "1.2" or "1.3"
 	ReloadInterval    time.Duration `envconfig:"TLS_RELOAD_INTERVAL" json:"reload_interval"`
 	ServerName        string        `envconfig:"TLS_SERVER_NAME" json:"server_name,omitempty"`
+	PQCStrict         bool          `envconfig:"PQC_STRICT" json:"pqc_strict,omitempty"`
+	CurvePreferences  []tls.CurveID `json:"-"`
 }
 
 // Validate checks TLS configuration consistency.
@@ -39,19 +43,52 @@ func (c TLSConfig) Validate() error {
 	if c.RequireClientCert && c.CAFile == "" {
 		return errors.New("tls: ca_file is required when require_client_cert (mTLS) is enabled")
 	}
-	switch c.MinVersion {
+	switch strings.ToUpper(c.MinVersion) {
 	case "", "1.2", "1.3", "TLS1.2", "TLS1.3":
 	default:
 		return fmt.Errorf("tls: unsupported min_version %q (supported: 1.2, 1.3)", c.MinVersion)
+	}
+	if c.PQCStrict && (c.MinVersion == "1.2" || strings.EqualFold(c.MinVersion, "TLS1.2")) {
+		return errors.New("tls: pqc_strict requires TLS 1.3 (min_version=1.3)")
 	}
 	return nil
 }
 
 func (c TLSConfig) parseMinVersion() uint16 {
-	if c.MinVersion == "1.3" || c.MinVersion == "TLS1.3" {
+	if c.PQCStrict || c.MinVersion == "1.3" || strings.EqualFold(c.MinVersion, "TLS1.3") {
 		return tls.VersionTLS13
 	}
 	return tls.VersionTLS12
+}
+
+func (c TLSConfig) effectiveCurvePreferences() []tls.CurveID {
+	if len(c.CurvePreferences) > 0 {
+		out := make([]tls.CurveID, len(c.CurvePreferences))
+		copy(out, c.CurvePreferences)
+		return out
+	}
+	if c.PQCStrict {
+		return StrictPQCCurvePreferences()
+	}
+	return DefaultPQCCurvePreferences()
+}
+
+func (c TLSConfig) verifyConnectionCallback(role string) func(tls.ConnectionState) error {
+	return func(cs tls.ConnectionState) error {
+		curveName := metrics.CurveIDName(cs.CurveID)
+		if c.PQCStrict {
+			if cs.Version != tls.VersionTLS13 {
+				metrics.PQCTLSHandshakesTotal.WithLabelValues(role, curveName, "rejected").Inc()
+				return fmt.Errorf("tls: pqc_strict requires TLS 1.3 (negotiated 0x%x)", cs.Version)
+			}
+			if !metrics.IsHybridPQCCurve(cs.CurveID) {
+				metrics.PQCTLSHandshakesTotal.WithLabelValues(role, curveName, "rejected").Inc()
+				return fmt.Errorf("tls: pqc_strict rejected classical key exchange group %s", curveName)
+			}
+		}
+		metrics.PQCTLSHandshakesTotal.WithLabelValues(role, curveName, "ok").Inc()
+		return nil
+	}
 }
 
 // CertReloader loads and hot-reloads X.509 key pairs and CA trust pools without restarts.
@@ -172,19 +209,25 @@ func (r *CertReloader) BuildServerTLSConfig() (*tls.Config, error) {
 		return nil, nil
 	}
 	minVer := r.cfg.parseMinVersion()
+	curves := r.cfg.effectiveCurvePreferences()
+	verifyConn := r.cfg.verifyConnectionCallback("server")
 	return &tls.Config{
-		MinVersion:     minVer,
-		GetCertificate: r.GetCertificate,
+		MinVersion:       minVer,
+		CurvePreferences: curves,
+		GetCertificate:   r.GetCertificate,
+		VerifyConnection: verifyConn,
 		GetConfigForClient: func(_ *tls.ClientHelloInfo) (*tls.Config, error) {
 			clientAuth := tls.NoClientCert
 			if r.cfg.RequireClientCert {
 				clientAuth = tls.RequireAndVerifyClientCert
 			}
 			return &tls.Config{
-				MinVersion:     minVer,
-				GetCertificate: r.GetCertificate,
-				ClientCAs:      r.caPool.Load(),
-				ClientAuth:     clientAuth,
+				MinVersion:       minVer,
+				CurvePreferences: curves,
+				GetCertificate:   r.GetCertificate,
+				ClientCAs:        r.caPool.Load(),
+				ClientAuth:       clientAuth,
+				VerifyConnection: verifyConn,
 			}, nil
 		},
 	}, nil
@@ -197,8 +240,10 @@ func BuildClientTLSConfig(cfg TLSConfig) (*tls.Config, error) {
 	}
 	minVer := cfg.parseMinVersion()
 	tlsCfg := &tls.Config{
-		MinVersion: minVer,
-		ServerName: cfg.ServerName,
+		MinVersion:       minVer,
+		ServerName:       cfg.ServerName,
+		CurvePreferences: cfg.effectiveCurvePreferences(),
+		VerifyConnection: cfg.verifyConnectionCallback("client"),
 	}
 	if cfg.CAFile != "" {
 		caBytes, err := os.ReadFile(filepath.Clean(cfg.CAFile)) // #nosec G304

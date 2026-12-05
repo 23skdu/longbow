@@ -911,3 +911,13 @@ The control-plane, HTTP API, and multi-tenant usage dashboards (`grafana/dashboa
 | `longbow_oidc_auth_successes_total` | `provider`, `issuer` | Total successful OIDC federation authentications |
 | `longbow_oidc_jwks_fetch_failures_total` | `issuer` | Total failures fetching OIDC JWKS |
 | `longbow_oidc_token_validation_seconds` | `provider`, `issuer` | OIDC token validation latency |
+
+## Post-Quantum Cryptography & AWS IAM Federation Metrics
+
+| Metric | Labels | Description |
+| :--- | :--- | :--- |
+| `longbow_pqc_tls_handshakes_total` | `role`, `curve`, `status` | Total TLS handshakes grouped by role, key-exchange curve, and status |
+| `longbow_pqc_envelope_ops_total` | `version`, `op`, `status` | Total envelope encryption operations by format version, operation, and status |
+| `longbow_pqc_kem_ops_total` | `kem`, `op`, `status` | Total ML-KEM and hybrid HPKE key wrapping operations |
+| `longbow_pqc_sig_ops_total` | `alg`, `op`, `status` | Total FIPS 204 ML-DSA signature sign and verify operations |
+| `longbow_aws_iam_federation_total` | `mechanism`, `outcome` | Total AWS IAM/EKS workload identity federation evaluations |

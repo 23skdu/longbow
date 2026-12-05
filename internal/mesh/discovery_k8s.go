@@ -11,6 +11,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/23skdu/longbow/internal/security"
 )
 
 // #nosec G101 - paths to K8s secrets are not hardcoded credentials
@@ -81,10 +83,12 @@ func (k *K8sProvider) init() error {
 		k.Namespace = string(nsBytes)
 	}
 
-	// Setup Transport
+	// Setup Transport with TLS 1.3 + hybrid NIST PQC key exchange
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{
-			RootCAs: k.caCertPool,
+			RootCAs:          k.caCertPool,
+			MinVersion:       tls.VersionTLS13,
+			CurvePreferences: security.DefaultPQCCurvePreferences(),
 		},
 		MaxIdleConns:       10,
 		IdleConnTimeout:    30 * time.Second,

@@ -11,12 +11,12 @@ import (
 
 	"github.com/23skdu/longbow/internal/metrics"
 	"github.com/23skdu/longbow/internal/query"
+	"github.com/23skdu/longbow/internal/security"
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/flight"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 // =============================================================================
@@ -39,6 +39,8 @@ type FlightClientPoolConfig struct {
 	HealthCheckInterval time.Duration
 	// EnableCompression enables gzip compression for Flight streams
 	EnableCompression bool
+	// TLSConfig enables TLS/mTLS + PQ TLS 1.3 for pooled peer connections.
+	TLSConfig security.TLSConfig
 }
 
 // DefaultFlightClientPoolConfig returns sensible defaults for Flight client pooling.
@@ -334,8 +336,14 @@ func (p *FlightClientPool) Get(ctx context.Context, host string) (*PooledFlightC
 	connCtx, cancel := context.WithTimeout(ctx, p.config.ConnTimeout)
 	defer cancel()
 
+	dialOpt, err := security.GRPCDialOption(p.config.TLSConfig)
+	if err != nil {
+		atomic.AddInt32(&hp.activeCount, -1)
+		atomic.AddInt64(&p.errors, 1)
+		return nil, fmt.Errorf("failed configuring TLS for %s: %w", host, err)
+	}
 	opts := []grpc.DialOption{
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		dialOpt,
 	}
 
 	client, err := flight.NewClientWithMiddleware(host, nil, nil, opts...)

@@ -256,6 +256,7 @@ func initMeshAndRing(cfg *Config, vectorStore *store.VectorStore, logger zerolog
 			AdvertiseAddr:  cfg.GossipAdvertiseAddr, // Public gossip address for containers/K8s
 			GRPCAddr:       selfAddr,                // Advertise this for gRPC Data
 			MetaAddr:       metaAddr,                // Advertise this for gRPC Meta
+			EncryptionKey:  cfg.GossipEncryptionKey,
 			Delegate:       ringManager,
 			Discovery: mesh.DiscoveryConfig{
 				Provider:    cfg.GossipDiscovery,

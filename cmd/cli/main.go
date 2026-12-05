@@ -93,6 +93,8 @@ func main() {
 		runOIDCRemoveProvider(ctx, os.Args[2:])
 	case "oidc-exchange":
 		runOIDCExchange(ctx, os.Args[2:])
+	case "cert-gen", "cert":
+		runCertGen(ctx, os.Args[2:])
 	case "backup":
 		runBackup(ctx, os.Args[2:])
 	case "restore":

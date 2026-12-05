@@ -147,6 +147,7 @@ func initAuthAndTLS(cfg *Config, vectorStore *store.VectorStore, logger zerolog.
 			RequireClientCert: cfg.TLSRequireClientCert,
 			MinVersion:        cfg.TLSMinVersion,
 			ReloadInterval:    cfg.TLSReloadInterval,
+			PQCStrict:         cfg.PQCStrict,
 		}
 		var err error
 		certReloader, err = security.NewCertReloader(tlsCfg)

@@ -42,6 +42,7 @@ type Gossip struct {
 
 	closeCh  chan struct{}
 	stopOnce sync.Once
+	crypto   *GossipCrypto
 
 	discoveryProvider DiscoveryProvider
 }
@@ -64,6 +65,7 @@ type GossipConfig struct {
 	SuspicionTimeout time.Duration
 	GRPCAddr         string // Public data service address
 	MetaAddr         string // Public meta service address
+	EncryptionKey    string
 
 	Delegate EventDelegate
 }
@@ -93,6 +95,7 @@ func NewGossip(cfg *GossipConfig) *Gossip {
 		peers:       make([]string, 0),
 		pendingAcks: make(map[uint32]chan struct{}),
 		updates:     make(map[string]*updateItem),
+		crypto:      newOptionalGossipCrypto(cfg.EncryptionKey),
 		closeCh:     make(chan struct{}),
 	}
 }
@@ -387,8 +390,7 @@ func (g *Gossip) listenLoop() {
 			return // Socket closed
 		}
 
-		// Zero-copy processing (view of buf)
-		packet, err := DecodePacket(buf[:n])
+		packet, err := g.decodePacketWire(buf[:n], addr)
 		if err != nil {
 			continue
 		}
@@ -465,13 +467,7 @@ func (g *Gossip) sendPacketStruct(p *Packet, dst *net.UDPAddr) error {
 		}
 	}
 
-	buf := make([]byte, MaxPacketSize)
-	n, err := EncodePacket(p, buf)
-	if err != nil {
-		return err
-	}
-	_, err = g.conn.WriteToUDP(buf[:n], dst)
-	return err
+	return g.sealPacketWire(p, dst)
 }
 
 func (g *Gossip) sendPing(addr, targetID string, seq uint32) error {

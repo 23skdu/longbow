@@ -316,7 +316,11 @@ func (r *lbe2StreamReader) fillNextChunk() error {
 	if finalByte != 0 && finalByte != 1 {
 		return errors.New("storage: invalid LBE2 chunk final flag")
 	}
-	if ctLen == 0 || ctLen > r.chunkSize+uint32(r.aead.Overhead())+64 {
+	overhead := r.aead.Overhead()
+	if overhead < 0 {
+		return errors.New("storage: negative AEAD overhead")
+	}
+	if ctLen == 0 || uint64(ctLen) > uint64(r.chunkSize)+uint64(overhead)+64 { // #nosec G115 - overhead non-negative above
 		return fmt.Errorf("storage: invalid LBE2 chunk frame length %d", ctLen)
 	}
 	nonce := make([]byte, r.aead.NonceSize())
@@ -451,15 +455,15 @@ func encodeLBE2Header(flags byte, suite security.CryptoSuite, wrapped security.W
 	pos += 4
 	buf[pos] = flags
 	pos++
-	buf[pos] = byte(len(cipherID))
+	buf[pos] = byte(len(cipherID)) // #nosec G115 - bounded <= 255 above
 	pos++
 	copy(buf[pos:], cipherID)
 	pos += len(cipherID)
-	buf[pos] = byte(len(kemID))
+	buf[pos] = byte(len(kemID)) // #nosec G115 - bounded <= 255 above
 	pos++
 	copy(buf[pos:], kemID)
 	pos += len(kemID)
-	buf[pos] = byte(len(kdfID))
+	buf[pos] = byte(len(kdfID)) // #nosec G115 - bounded <= 255 above
 	pos++
 	copy(buf[pos:], kdfID)
 	pos += len(kdfID)

@@ -136,3 +136,43 @@ func FuzzVerifyFlexibleDigestHex(f *testing.F) {
 		_, _ = VerifyFlexibleDigestHex(data, digest)
 	})
 }
+
+func BenchmarkMLDSA65SignVerify(b *testing.B) {
+	signer, err := NewMLDSASigner(SigAlgMLDSA65)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer signer.Close()
+	msg := []byte(`{"backup_id":"bk-bench","digest":"sha384"}`)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sig, err := signer.Sign(msg)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := signer.Verify(msg, sig); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkMLKEM768X25519WrapUnwrap(b *testing.B) {
+	ctx := context.Background()
+	kp, err := NewMLKEMKeyProvider(KEMMLKEM768X25519)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer kp.Close()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, wrapped, err := kp.GenerateDEK(ctx)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := kp.UnwrapDEK(ctx, wrapped); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

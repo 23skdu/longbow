@@ -235,3 +235,35 @@ func FuzzCipherEngineOpenLBE2(f *testing.F) {
 		_, _ = ce.Open(context.Background(), data, []byte("fuzz-aad"))
 	})
 }
+
+func BenchmarkLBE2Stream64KiB(b *testing.B) {
+	ctx := context.Background()
+	kp, err := security.NewMLKEMKeyProvider(security.KEMMLKEM768X25519)
+	if err != nil {
+		b.Fatal(err)
+	}
+	ce, err := NewCipherEngine(ctx, kp)
+	if err != nil {
+		b.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte{0x5a}, 64*1024)
+	aad := []byte("bench:lbe2:stream")
+	var encBuf bytes.Buffer
+	b.ReportAllocs()
+	b.SetBytes(int64(len(payload)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		encBuf.Reset()
+		if err := ce.EncryptStream(ctx, &encBuf, bytes.NewReader(payload), aad); err != nil {
+			b.Fatal(err)
+		}
+		r, err := ce.NewDecryptReader(ctx, bytes.NewReader(encBuf.Bytes()), aad)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := io.Copy(io.Discard, r); err != nil {
+			b.Fatal(err)
+		}
+		_ = r.Close()
+	}
+}

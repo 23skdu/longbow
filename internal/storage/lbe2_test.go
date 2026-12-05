@@ -251,8 +251,7 @@ func BenchmarkLBE2Stream64KiB(b *testing.B) {
 	var encBuf bytes.Buffer
 	b.ReportAllocs()
 	b.SetBytes(int64(len(payload)))
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		encBuf.Reset()
 		if err := ce.EncryptStream(ctx, &encBuf, bytes.NewReader(payload), aad); err != nil {
 			b.Fatal(err)

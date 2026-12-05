@@ -149,9 +149,8 @@ func BenchmarkOIDCValidateToken(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	b.ResetTimer()
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := mgr.ValidateToken(context.Background(), raw); err != nil {
 			b.Fatal(err)
 		}
@@ -209,9 +208,8 @@ func BenchmarkOIDCAccessValidator(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	b.ResetTimer()
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := validator.AuthorizeToken(context.Background(), raw, "read", "acme", "acme/docs"); err != nil {
 			b.Fatal(err)
 		}

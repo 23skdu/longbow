@@ -145,8 +145,7 @@ func BenchmarkMLDSA65SignVerify(b *testing.B) {
 	defer signer.Close()
 	msg := []byte(`{"backup_id":"bk-bench","digest":"sha384"}`)
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		sig, err := signer.Sign(msg)
 		if err != nil {
 			b.Fatal(err)
@@ -165,8 +164,7 @@ func BenchmarkMLKEM768X25519WrapUnwrap(b *testing.B) {
 	}
 	defer kp.Close()
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, wrapped, err := kp.GenerateDEK(ctx)
 		if err != nil {
 			b.Fatal(err)

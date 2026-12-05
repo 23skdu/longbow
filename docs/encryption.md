@@ -163,10 +163,10 @@ Measured on local `linux/amd64` host (`Intel Core i7-12650H`, Go 1.27):
 
 | Benchmark | Latency / Throughput | Allocations | Command |
 | :--- | :--- | :--- | :--- |
-| `BenchmarkLBE2Stream64KiB-16` (`hpke-mlkem768-x25519` seal + open stream) | `98,024 ns/op` (**668.57 MB/s**) | `49 allocs/op` | `go test -run='^$' -bench=BenchmarkLBE2Stream64KiB -benchmem ./internal/storage/` |
-| `BenchmarkMLKEM768X25519WrapUnwrap-16` | `273,246 ns/op` | `164 allocs/op` | `go test -run='^$' -bench=BenchmarkMLKEM768X25519WrapUnwrap -benchmem ./internal/security/` |
-| `BenchmarkMLDSA65SignVerify-16` | `838,183 ns/op` | `2 allocs/op` | `go test -run='^$' -bench=BenchmarkMLDSA65SignVerify -benchmem ./internal/security/` |
-| `BenchmarkOIDCValidateToken-16` | `40,864 ns/op` | `109 allocs/op` | `go test -run='^$' -bench=BenchmarkOIDCValidateToken -benchmem ./internal/security/` |
+| `BenchmarkLBE2Stream64KiB-16` (`hpke-mlkem768-x25519` seal + open stream) | `77,476 ns/op` (**845.88 MB/s**) | `49 allocs/op` | `go test -run='^$' -bench=BenchmarkLBE2Stream64KiB -benchtime=250ms -benchmem ./internal/storage/` |
+| `BenchmarkMLKEM768X25519WrapUnwrap-16` | `177,689 ns/op` | `164 allocs/op` | `go test -run='^$' -bench=BenchmarkMLKEM768X25519WrapUnwrap -benchtime=250ms -benchmem ./internal/security/` |
+| `BenchmarkMLDSA65SignVerify-16` | `561,225 ns/op` | `2 allocs/op` | `go test -run='^$' -bench=BenchmarkMLDSA65SignVerify -benchtime=250ms -benchmem ./internal/security/` |
+| `BenchmarkOIDCValidateToken-16` | `31,644 ns/op` | `109 allocs/op` | `go test -run='^$' -bench=BenchmarkOIDCValidateToken -benchtime=250ms -benchmem ./internal/security/` |
 
 Release & security verification commands:
 

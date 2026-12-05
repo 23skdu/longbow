@@ -99,7 +99,7 @@ func NewEncryptedRemoteStorage(inner RemoteStorage, ce *CipherEngine, opts ...Re
 // Provider returns a stable provider label for metrics.
 func (e *EncryptedRemoteStorage) Provider() string { return e.provider }
 
-func (e *EncryptedRemoteStorage) bucketFor(ctx context.Context, key string) string {
+func (e *EncryptedRemoteStorage) bucketFor(ctx context.Context) string {
 	if v, ok := ctx.Value(remoteEncryptionContextKey{}).(RemoteEncryptionContext); ok && v.Bucket != "" {
 		return v.Bucket
 	}
@@ -119,7 +119,7 @@ func (e *EncryptedRemoteStorage) aadFor(ctx context.Context, key string) []byte 
 	}
 	bucket := rec.Bucket
 	if bucket == "" {
-		bucket = e.bucketFor(ctx, key)
+		bucket = e.bucketFor(ctx)
 	}
 	dataset := rec.Dataset
 	if dataset == "" {

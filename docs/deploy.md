@@ -283,6 +283,22 @@ chain links against 142.0s with them.
 
 The server has no "strict models" mode. The Helm chart sets `LONGBOW_STRICT_MODELS`, but no Go code reads it, and builds without the `onnx` build tag return `ONNX Runtime not available in this build` from `internal/onnx/onnx_stub.go` rather than failing fast on missing configuration.
 
+### Security, Encryption, PQC & Cloud IAM
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `LONGBOW_ENCRYPTION_AT_REST` | `false` | Enable AES-256-GCM / `LBE2` envelope encryption across disk spill, WAL, snapshots, secrets, and remote backups. |
+| `LONGBOW_KMS_PROVIDER` | `local` | KMS provider (`local`, `env`, `vault`). |
+| `LONGBOW_KMS_MASTER_KEY` / `LONGBOW_KMS_MASTER_KEY_ENV` | `""` | Master secret or env var name supplying the KEK (`PBKDF2-SHA384` / `HKDF-SHA384`). |
+| `LONGBOW_PQC_ENABLED` | `false` | Enable `LBE2` streaming AEAD, FIPS 203 `ML-KEM` / hybrid HPKE wrapping, and `ML-DSA` manifest signing. |
+| `LONGBOW_PQC_STRICT` | `false` | Enforce TLS 1.3 and hybrid ML-KEM key exchange (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`). |
+| `LONGBOW_PQC_KEM_ALGORITHM` | `mlkem768` | Envelope KEM suite (`mlkem768`, `mlkem1024`, `hpke-mlkem768-x25519`, `hpke-mlkem768-p256`, `hpke-mlkem1024-p384`). |
+| `LONGBOW_PQC_SIGNATURE_ALGORITHM` | `mldsa65` | Signature suite for tokens/manifests (`mldsa65`, `mldsa87`). |
+| `LONGBOW_GOSSIP_ENCRYPTION_KEY` | `""` | Shared key deriving AES-256-GCM gossip packet encryption when set. |
+| `LONGBOW_S3_USE_IAM_ROLE` | `false` | Use AWS SDK default credential chain (IRSA / EKS Pod Identity / IMDSv2) instead of static keys. |
+| `LONGBOW_S3_ASSUME_ROLE_ARN` / `LONGBOW_S3_EXTERNAL_ID` | `""` | Optional cross-account STS `AssumeRole` configuration for S3 snapshots. |
+| `LONGBOW_BACKUP_ENCRYPTION_MODE` / `LONGBOW_BACKUP_KMS_KEY_ID` | `""` | Default remote backup SSE/CMEK/client encryption mode and KMS key ID/ARN. |
+
 ---
 
 ## 4. CLI Reference
@@ -399,7 +415,7 @@ Manage logical groupings and lifecycle of data.
 
 ### Security, Backups, Streaming, Sharding, Schemas, Views & Cloud CLI
 
-- **RBAC, RLS & Audit:** `create-api-key`, `rotate-api-key`, `revoke-api-key`, `list-api-keys`, `set-rls-policy`, `audit-log`
+- **RBAC, RLS & Audit:** `create-api-key`, `rotate-api-key`, `revoke-api-key`, `list-api-keys`, `set-rls-policy`, `audit-log`, `cert-gen`, `oidc-add-provider` (`-aws-account-id`, `-sts-endpoint`, `-role-mappings`, `-strict-role-mapping`)
 - **Backups & PITR:** `backup`, `list-backups`, `verify-backup`, `restore`
 - **CDC & Streaming Connectors:** `cdc-status`, `stream-create`, `stream-stop`, `stream-list`, `stream-stats`, `stream-ingest`
 - **Metering, Quotas & Billing:** `usage`, `set-quota`, `export-billing`, `admin-usage`

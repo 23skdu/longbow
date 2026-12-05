@@ -50,7 +50,7 @@ scraping endpoints, with `/ready` returning `503` until startup completes.
 
 ### API Key Lifecycle & CLI Management
 
-Keys use HMAC/SHA-256 digests (`internal/store/rbac/`) and support timed rotation grace periods and immediate revocation:
+Keys use domain-separated CNSA 2.0 `SHA-384` digests (`internal/store/rbac/rbac_crypto.go`, with transparent legacy `SHA-256` verification during upgrades) and support timed rotation grace periods and immediate revocation:
 
 ```bash
 # Issue a tenant-scoped reader key
@@ -94,22 +94,28 @@ Implemented in `internal/security/tls.go` and wired into `cmd/longbow/main.go` a
 | `LONGBOW_TLS_REQUIRE_CLIENT_CERT` | `false` | Enforce mutual TLS (`RequireAndVerifyClientCert`) |
 | `LONGBOW_TLS_MIN_VERSION` | `"1.2"` | Minimum TLS protocol (`"1.2"` or `"1.3"`) |
 | `LONGBOW_TLS_RELOAD_INTERVAL` | `5m` | Periodic reload interval (`security.CertReloader`) |
+| `LONGBOW_PQC_STRICT` | `false` | Require TLS 1.3 and hybrid ML-KEM key exchange (`X25519MLKEM768` / `SecP384r1MLKEM1024`), rejecting classical downgrades |
 
-`security.CertReloader` watches both `SIGHUP` signals and periodic intervals (`ReloadInterval`) to reload certificates without dropping active connections.
+`security.CertReloader` watches both `SIGHUP` signals and periodic intervals (`ReloadInterval`) to reload certificates without dropping active connections. Generate classical CNSA 2.0 (`ecdsa-p384`) or native X.509 FIPS 204 (`mldsa65`, `mldsa87`) bundles with `longbow-cli cert-gen`.
 
 ---
 
 ## 3. Encryption at Rest & KMS / Vault Integration
 
-- **AES-256-GCM Cipher (`internal/storage/encryption.go`)**: Length-framed 12-byte random-nonce authenticated encryption for disk spill files, WAL segments, and snapshots (`EncryptWALRecord`, `DecryptWALRecord`, `NewEncryptedWriter`, `NewEncryptedReader`).
-- **Envelope KMS (`internal/security/kms.go`)**:
-  - `LocalKMSProvider`: HKDF-SHA256 key derivation (`LONGBOW_KMS_MASTER_KEY`).
-  - `VaultTransitKMSProvider`: HashiCorp Vault `/v1/{mount}/datakey/plaintext/{key}` and `/decrypt/{key}` envelope key wrapping.
+- **AES-256-GCM Cipher (`internal/storage/encryption.go`, `internal/storage/lbe2.go`)**: Length-framed 12-byte random-nonce authenticated encryption (`LBE1` legacy + `LBE2` 64 KiB streaming AEAD chunks) for disk spill files, WAL segments, snapshots, and remote backups (`EncryptStream`, `NewDecryptReader`).
+- **Envelope KMS (`internal/security/kms.go`, `pqc_kem.go`, `pqc_kms.go`)**:
+  - `LocalKeyProvider` (`KMS_PROVIDER=local` or `env`): Salted `PBKDF2-SHA384` / `HKDF-SHA384` key derivation (`LONGBOW_KMS_MASTER_KEY` or `LONGBOW_KMS_MASTER_KEY_ENV`) with `ZeroizeBytes` cleanup.
+  - `MLKEMKeyProvider` (`LONGBOW_PQC_ENABLED=true`): FIPS 203 `ML-KEM-768`/`ML-KEM-1024` and hybrid HPKE (`hpke-mlkem768-x25519`, `hpke-mlkem768-p256`, `hpke-mlkem1024-p384`) DEK wrapping.
+  - `VaultTransitKeyProvider`: HashiCorp Vault `/v1/{mount}/datakey/plaintext/{key}` and `/decrypt/{key}` envelope key wrapping over hybrid PQC TLS 1.3 transport.
+  - `secrets.FileStore` supports at-rest AES-256-GCM secret encryption when `CipherEngine` or KEK is supplied.
 
 ```bash
 export LONGBOW_ENCRYPTION_AT_REST=true
+export LONGBOW_PQC_ENABLED=true
+export LONGBOW_PQC_KEM_ALGORITHM=hpke-mlkem768-x25519
+export LONGBOW_PQC_SIGNATURE_ALGORITHM=mldsa65
 export LONGBOW_KMS_PROVIDER=local
-export LONGBOW_KMS_MASTER_KEY="<32-byte-hex-or-passphrase>"
+export LONGBOW_KMS_MASTER_KEY_ENV=LONGBOW_RUNTIME_KEK
 ```
 
 ---
@@ -225,29 +231,46 @@ gcloud iam service-accounts add-iam-policy-binding \
 
 ---
 
-## 6. Remote Backup and Snapshot Encryption at Rest
+## 7. Remote Backup and Snapshot Encryption at Rest
 
 S3 and GCS backups use Longbow-owned envelope encryption before objects leave the
 host. `EncryptedRemoteStorage` seals every `Put` payload with `storage.CipherEngine`
 and opens it on `Get`; AAD binds bucket, object key, dataset, namespace, and backup
-version so ciphertext cannot be swapped between objects or tenants. Legacy
-plaintext objects are rejected by default; `MigrateRemoteObjectToEncrypted` /
+version so ciphertext cannot be swapped between objects or tenants. `NewSnapshotBackendForURI`
+and `DiskVectorStore.SetTieredConfig` automatically wrap backends when `storage.DefaultCipherEngine()`
+is configured. Legacy plaintext objects are rejected by default; `MigrateRemoteObjectToEncrypted` /
 `ReencryptRemoteObject` provide an explicit migration path.
 
 Provider-managed keys are also supported:
-- S3: `sse-s3` (`AES256`) or `sse-kms` with `SSEKMSKeyID`/`KMSKeyID`.
+
+- S3: `sse-s3` (`AES256`) or `sse-kms` with `SSEKMSKeyID`/`KMSKeyID` (plus `BucketKeyEnabled`, `UseDefaultCredentials` for IRSA/EKS Pod Identity, and `AssumeRoleARN`/`ExternalID`).
 - GCS: `cmek` with `CMEKKeyID`/`KMSKeyID`.
 
 Approved modes are validated by `S3BackendConfig.ValidateRemoteEncryption` and
 `GCSBackendConfig.ValidateRemoteEncryption`. Remote destinations fail closed when
-no approved mode is configured (`ErrRemoteBackupEncryptionRequired`).
+no approved mode is configured (`ErrRemoteBackupEncryptionRequired`), and `VerifyBackupCrypto`
+enforces encryption compliance and `ML-DSA` manifest signature verification on `VerifyOnly`
+and `RestoreWithPITR`.
 
-Backup metadata and `SnapshotManifest` now record `encryption_mode`, `key_id`,
-`aad_version`, and `object_version`. `RestoreVerificationReport` carries the same
-fields so `verify-backup` can attest that a restore used the expected key and
-object. `RotateDEK` and external key rotation remain supported without rewriting
-all history in the critical path; lazy rewrap is acceptable when the old key ID
-is retained for decryption.
+Backup metadata and `SnapshotManifest` record `encryption_mode`, `key_id`,
+`aad_version`, `object_version`, `envelope_version`, `kem_id`, `kdf_id`,
+`digest_algorithm` (`sha384`), and optional FIPS 204 `ML-DSA` manifest signature fields.
+`RestoreVerificationReport` carries the same fields so `verify-backup` attests that
+a restore used the expected key, object version, digest, and signature.
 
 Key material, wrapped DEKs, and plaintext content are never logged or stored in
 manifests.
+
+---
+
+## 8. Post-Quantum Cryptography, AWS IAM/EKS Derivation & Admin Crypto Surface
+
+- **Admin Crypto Surface (Global Admin Only)**:
+  - `GET /api/v1/admin/crypto` and Flight `GetCryptoPosture` return sanitized TLS/PQC, KMS/KEM envelope, OIDC, RBAC hashing, and backup signature/digest status without exposing secrets.
+  - `POST /api/v1/admin/crypto/rotate` and Flight `RotateEncryptionKey` rotate the active KEK/ML-KEM keypair and DEK while preserving previous DEKs for seamless historical decryption.
+- **Post-Quantum OIDC JWTs, Manifests & Mesh Gossip**:
+  - `OIDCManager` verifies both classical (`RS256`, `ES256`) and FIPS 204 PQC (`MLDSA65`, `MLDSA87`) JWTs with `AKP`/`OKP` JWK support.
+  - UDP mesh gossip payloads are authenticated/encrypted via AES-256-GCM when a cluster key or `CipherEngine` is configured (`LONGBOW_GOSSIP_ENCRYPTION_KEY` / `internal/mesh/gossip_crypto.go`).
+  - Integrity digests across backups, snapshots, Merkle trees, replication events, and API keys use CNSA 2.0 `SHA-384` with transparent legacy `SHA-256` verification during upgrades.
+- **AWS IAM & EKS Role Derivation (`internal/security/aws_iam_federation.go`)**:
+  - `OIDCIssuerConfig` supports `aws_account_id`, `trust_policy_arn`, `sts_endpoint`, `strict_role_mapping`, and `role_mappings` (`role_arn_pattern`, `k8s_namespace`, `service_account`, `principal_tag_key`/`principal_tag_value`) to derive Longbow RBAC roles, tenant, namespace, datasets, and row filters from IRSA JWTs or EKS Pod Identity STS `GetCallerIdentity` (`aws-sts-v1.`) proofs.

@@ -303,11 +303,15 @@ OIDC is optional and additive; RBAC remains enforced with or without it:
 | `LONGBOW_OIDC_ISSUERS` | `""` | JSON array of `OIDCIssuerConfig` objects. Startup parses the JSON but does not validate issuer fields. |
 
 Federated JWTs are validated for JWKS signature, algorithm allow-list
-(default `RS256` and `ES256`), `kid`, `iss`/`aud`/`exp`/`nbf`, and `jti` replay
+(default `RS256` and `ES256`, with optional FIPS 204 `MLDSA65`/`MLDSA87` PQC JWTs), `kid`, `iss`/`aud`/`exp`/`nbf`, and `jti` replay
 when a `jti` claim is present (1024-entry in-memory cache). Default clock skew
 is 60 seconds. Runtime-added issuers require `issuer_url` and
 `audience`, HTTPS except for localhost, and reject `HS*`/`none`; they are held
-in memory only.
+in memory only. For AWS IAM / EKS workloads (`provider: "aws"`), Longbow also
+verifies IRSA `sub`/`kubernetes.io` claims and `aws-sts-v1.` STS `GetCallerIdentity`
+proofs (for EKS Pod Identity), deriving roles, tenants, namespaces, datasets,
+and row filters from `role_mappings` and AWS principal tags (`longbow:*`) with
+optional `trust_policy_arn`, `aws_account_id`, and fail-closed `strict_role_mapping`.
 
 `ExchangeOIDCToken` (Flight) or `POST /api/v1/oidc/token` (REST) issues a
 short-lived Longbow session key: default 15 minutes, maximum 1 hour, and

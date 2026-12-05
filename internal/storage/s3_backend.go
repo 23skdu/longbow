@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -178,20 +180,25 @@ func NewS3Backend(cfg *S3BackendConfig) (SnapshotBackend, error) {
 		idleConnTimeout = DefaultIdleConnTimeout
 	}
 
-	// Create HTTP transport with connection pooling
-	transport := &http.Transport{
-		MaxIdleConns:        maxIdleConns,
-		MaxIdleConnsPerHost: maxIdleConnsPerHost,
-		IdleConnTimeout:     idleConnTimeout,
-	}
+	// Use awshttp.BuildableClient so AWS_CA_BUNDLE / custom RootCAs in
+	// LoadDefaultConfig works cleanly alongside connection pooling and PQ TLS 1.3.
+	buildableClient := awshttp.NewBuildableClient().
+		WithTimeout(30 * time.Second).
+		WithTransportOptions(func(tr *http.Transport) {
+			tr.MaxIdleConns = maxIdleConns
+			tr.MaxIdleConnsPerHost = maxIdleConnsPerHost
+			tr.IdleConnTimeout = idleConnTimeout
+			tr.TLSClientConfig = &tls.Config{
+				MinVersion: tls.VersionTLS13,
+				CurvePreferences: []tls.CurveID{
+					tls.X25519MLKEM768,
+					tls.SecP256r1MLKEM768,
+					tls.SecP384r1MLKEM1024,
+				},
+			}
+		})
 
-	// Create HTTP client with pooled transport
-	httpClient := &http.Client{
-		Transport: transport,
-		Timeout:   30 * time.Second,
-	}
-
-	// Build AWS config with custom HTTP client
+	// Build AWS config with custom buildable HTTP client
 	awsCfg, err := config.LoadDefaultConfig(context.Background(),
 		config.WithRegion(region),
 		config.WithCredentialsProvider(
@@ -201,10 +208,19 @@ func NewS3Backend(cfg *S3BackendConfig) (SnapshotBackend, error) {
 				"",
 			),
 		),
-		config.WithHTTPClient(httpClient),
+		config.WithHTTPClient(buildableClient),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load AWS config: %w", err)
+	}
+
+	transport := buildableClient.GetTransport()
+	if bc, ok := awsCfg.HTTPClient.(*awshttp.BuildableClient); ok {
+		transport = bc.GetTransport()
+	}
+	httpClient := &http.Client{
+		Transport: transport,
+		Timeout:   30 * time.Second,
 	}
 
 	// Create S3 client with optional endpoint override

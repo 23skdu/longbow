@@ -56,6 +56,8 @@ func TestNamespaceAdminCannotUseGlobalAdminRoutes(t *testing.T) {
 		"/api/v1/rbac/keys",
 		"/api/v1/rbac/rls",
 		"/api/v1/admin/usage",
+		"/api/v1/admin/crypto",
+		"/api/v1/admin/crypto/rotate",
 		"/api/v1/namespaces",
 	} {
 		code, _ := doJSONReqWithHeader(t, srv.Client(), http.MethodPost, srv.URL+path, readerRaw, "admin-ns", map[string]any{"name": "escalated"})

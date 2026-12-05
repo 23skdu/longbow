@@ -1,14 +1,16 @@
 package engine
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
 
-	"context"
-
+	"github.com/23skdu/longbow/internal/security"
 	"github.com/23skdu/longbow/internal/storage"
 )
 
@@ -152,14 +154,24 @@ func NewSnapshotBackendForURIWithConfig(ctx context.Context, dest string, cfg Ba
 	return WrapSnapshotBackendIfEncrypted(backend), nil
 }
 
-// VerifyBackupCrypto enforces remote-backup encryption compliance and checks
-// metadata-to-manifest consistency during verification and PITR restore.
+func canonicalManifestSigningPayload(m SnapshotManifest) ([]byte, error) {
+	m.SignatureAlg = ""
+	m.SignerKeyID = ""
+	m.SignerPublicKey = ""
+	m.Signature = ""
+	return json.Marshal(m)
+}
+
+// VerifyBackupCrypto enforces remote-backup encryption compliance, metadata-to-manifest
+// consistency, and FIPS 204 ML-DSA manifest signature verification during restore/verify.
 func VerifyBackupCrypto(bm *BackupManager, backupID string, manifest SnapshotManifest) error {
 	var meta BackupMetadata
 	var hasMeta bool
+	var expectedSigner *security.MLDSASigner
 	if bm != nil {
 		bm.mu.RLock()
 		meta, hasMeta = bm.backups[backupID]
+		expectedSigner = bm.config.ManifestSigner
 		bm.mu.RUnlock()
 	}
 
@@ -180,6 +192,36 @@ func VerifyBackupCrypto(bm *BackupManager, backupID string, manifest SnapshotMan
 	}
 	if hasMeta && meta.KeyID != "" && manifest.KeyID != "" && meta.KeyID != manifest.KeyID {
 		return fmt.Errorf("backup %s: key id mismatch (metadata=%q manifest=%q)", backupID, meta.KeyID, manifest.KeyID)
+	}
+
+	if expectedSigner != nil && manifest.Signature == "" {
+		return fmt.Errorf("backup %s: missing required ML-DSA manifest signature", backupID)
+	}
+	if manifest.Signature != "" {
+		payload, err := canonicalManifestSigningPayload(manifest)
+		if err != nil {
+			return fmt.Errorf("backup %s: canonicalize manifest: %w", backupID, err)
+		}
+		sigBytes, err := base64.StdEncoding.DecodeString(manifest.Signature)
+		if err != nil {
+			return fmt.Errorf("backup %s: decode manifest signature: %w", backupID, err)
+		}
+		if expectedSigner != nil {
+			if manifest.SignerKeyID != "" && manifest.SignerKeyID != expectedSigner.KeyID() {
+				return fmt.Errorf("backup %s: manifest signer key id mismatch (%q != %q)", backupID, manifest.SignerKeyID, expectedSigner.KeyID())
+			}
+			if err := expectedSigner.Verify(payload, sigBytes); err != nil {
+				return fmt.Errorf("backup %s: ML-DSA manifest signature invalid: %w", backupID, err)
+			}
+		} else {
+			pubBytes, err := base64.StdEncoding.DecodeString(manifest.SignerPublicKey)
+			if err != nil || len(pubBytes) == 0 {
+				return fmt.Errorf("backup %s: invalid manifest signer public key", backupID)
+			}
+			if err := security.VerifyMLDSASignature(manifest.SignatureAlg, pubBytes, payload, sigBytes); err != nil {
+				return fmt.Errorf("backup %s: ML-DSA manifest signature invalid: %w", backupID, err)
+			}
+		}
 	}
 	return nil
 }

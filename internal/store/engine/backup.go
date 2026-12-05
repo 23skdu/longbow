@@ -2,7 +2,7 @@ package engine
 
 import (
 	"bytes"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/23skdu/longbow/internal/security"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 )
 
@@ -23,12 +24,14 @@ type BackupConfig struct {
 	Compression    bool
 	Destination    string
 
-	// Remote encryption-at-rest settings for S3/GCS destinations.
-	EncryptionMode    string
-	KeyID             string
-	AADVersion        int
-	ObjectVersion     string
-	RequireEncryption bool
+	// Remote encryption-at-rest and PQC manifest integrity settings.
+	EncryptionMode       string                `json:"encryption_mode,omitempty"`
+	KeyID                string                `json:"key_id,omitempty"`
+	AADVersion           int                   `json:"aad_version,omitempty"`
+	ObjectVersion        string                `json:"object_version,omitempty"`
+	RequireEncryption    bool                  `json:"require_encryption,omitempty"`
+	ManifestSignatureAlg string                `json:"manifest_signature_alg,omitempty"`
+	ManifestSigner       *security.MLDSASigner `json:"-"`
 }
 
 // BackupMetadata stores information about a specific backup.
@@ -53,6 +56,9 @@ type BackupMetadata struct {
 	EnvelopeVersion string `json:"envelope_version,omitempty"`
 	KEMID           string `json:"kem_id,omitempty"`
 	KDFID           string `json:"kdf_id,omitempty"`
+	DigestAlgorithm string `json:"digest_algorithm,omitempty"`
+	SignatureAlg    string `json:"signature_alg,omitempty"`
+	SignerKeyID     string `json:"signer_key_id,omitempty"`
 }
 
 // IncrementalBackup represents a backup containing only changes since a parent backup.
@@ -102,18 +108,18 @@ func (bm *BackupManager) CreateBackup(datasetName string, data []byte, parentBac
 	backupID := generateBackupID(datasetName)
 	timestamp := time.Now()
 
-	hasher := sha256.Sum256(data)
-	checksum := hex.EncodeToString(hasher[:])
+	checksum := security.DigestSHA384Hex(data)
 
 	metadata := BackupMetadata{
-		BackupID:     backupID,
-		DatasetName:  datasetName,
-		Timestamp:    timestamp,
-		SizeBytes:    int64(len(data)),
-		Type:         "full",
-		Checksum:     checksum,
-		ParentBackup: parentBackupID,
-		Version:      1,
+		BackupID:        backupID,
+		DatasetName:     datasetName,
+		Timestamp:       timestamp,
+		SizeBytes:       int64(len(data)),
+		Type:            "full",
+		Checksum:        checksum,
+		DigestAlgorithm: "sha384",
+		ParentBackup:    parentBackupID,
+		Version:         1,
 	}
 
 	if parentBackupID != "" {
@@ -143,19 +149,20 @@ func (bm *BackupManager) CreateIncrementalBackup(datasetName string, deltas []Ba
 		totalSize += d.SizeBytes
 	}
 
-	hasher := sha256.New()
+	hasher := sha512.New384()
 	for _, d := range deltas {
 		hasher.Write([]byte(d.Checksum))
 	}
 	checksum := hex.EncodeToString(hasher.Sum(nil))
 
 	metadata := BackupMetadata{
-		BackupID:    backupID,
-		DatasetName: datasetName,
-		Timestamp:   timestamp,
-		SizeBytes:   totalSize,
-		Type:        "incremental",
-		Checksum:    checksum,
+		BackupID:        backupID,
+		DatasetName:     datasetName,
+		Timestamp:       timestamp,
+		SizeBytes:       totalSize,
+		Type:            "incremental",
+		Checksum:        checksum,
+		DigestAlgorithm: "sha384",
 	}
 
 	bm.backups[backupID] = metadata
@@ -208,10 +215,8 @@ func (bm *BackupManager) VerifyBackup(backupID string, data []byte) (bool, error
 		return false, errors.New("backup not found")
 	}
 
-	hasher := sha256.Sum256(data)
-	checksum := hex.EncodeToString(hasher[:])
-
-	return checksum == m.Checksum, nil
+	okMatch, _ := security.VerifyFlexibleDigestHex(data, m.Checksum)
+	return okMatch, nil
 }
 
 // ApplyRetentionPolicy removes backups that are older than the retention period.
@@ -268,10 +273,9 @@ func (bm *BackupManager) Restore(config RestoreConfig) ([]byte, error) {
 	}
 
 	if hasData && len(data) > 0 {
-		hasher := sha256.Sum256(data)
-		checksum := hex.EncodeToString(hasher[:])
-		if checksum != m.Checksum {
-			return nil, fmt.Errorf("backup checksum mismatch: expected %s, got %s", m.Checksum, checksum)
+		okMatch, _ := security.VerifyFlexibleDigestHex(data, m.Checksum)
+		if !okMatch {
+			return nil, fmt.Errorf("backup checksum mismatch: expected %s", m.Checksum)
 		}
 		res := make([]byte, len(data))
 		copy(res, data)

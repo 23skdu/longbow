@@ -156,6 +156,12 @@ func initAuthAndTLS(cfg *Config, vectorStore *store.VectorStore, logger zerolog.
 			return nil, nil, nil, err
 		}
 		certReloader.StartAutoReload(cfg.TLSReloadInterval)
+		vectorStore.SetCertReloader(certReloader)
+	}
+	if cfg.PQCEnabled {
+		if ms, merr := security.NewMLDSASigner(cfg.PQCSignatureAlgorithm); merr == nil {
+			vectorStore.SetManifestSigner(ms)
+		}
 	}
 
 	return authValidator, auditLog, certReloader, nil

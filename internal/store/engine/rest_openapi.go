@@ -97,6 +97,8 @@ func buildOpenAPISpec() map[string]any {
 			"/api/v1/views/query":                       map[string]any{"post": map[string]any{"summary": "Query materialized view", "responses": okResp("View rows")}},
 			"/api/v1/views/refresh":                     map[string]any{"post": map[string]any{"summary": "Refresh materialized view", "responses": okResp("Refreshed snapshot")}},
 			"/api/v1/admin/usage":                       map[string]any{"get": map[string]any{"summary": "Tenant metering & billing summary", "responses": okResp("Usage summary")}},
+			"/api/v1/admin/crypto":                      map[string]any{"get": map[string]any{"summary": "Sanitized TLS, PQC, KMS, OIDC, RBAC, and backup cryptographic posture", "responses": okResp("Crypto posture")}},
+			"/api/v1/admin/crypto/rotate":               map[string]any{"post": map[string]any{"summary": "Rotate active KEK and DEK envelope encryption keys", "responses": okResp("Key rotation status")}},
 			"/api/v1/cloud/clusters":                    map[string]any{"get": map[string]any{"summary": "List managed cloud clusters", "responses": okResp("Clusters")}, "post": map[string]any{"summary": "Create managed cloud cluster", "responses": okResp("Cluster created")}},
 			"/api/v1/cloud/clusters/{id}/scale":         map[string]any{"post": map[string]any{"summary": "Scale cloud cluster", "responses": okResp("Scaled cluster")}},
 			"/api/v1/cloud/clusters/{id}/regions":       map[string]any{"post": map[string]any{"summary": "Add replica region", "responses": okResp("Updated cluster")}},

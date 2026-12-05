@@ -185,6 +185,36 @@ func (r *CertReloader) Rotations() int64 {
 	return r.rotations.Load()
 }
 
+// Status returns a sanitized summary of active TLS and PQC settings without key material.
+func (r *CertReloader) Status() TLSPosture {
+	if r == nil {
+		return TLSPosture{}
+	}
+	curves := make([]string, 0, 4)
+	for _, cid := range r.cfg.effectiveCurvePreferences() {
+		curves = append(curves, metrics.CurveIDName(cid))
+	}
+	minVer := "1.2"
+	if r.cfg.parseMinVersion() == tls.VersionTLS13 {
+		minVer = "1.3"
+	}
+	st := TLSPosture{
+		Enabled:           r.cfg.Enabled,
+		MinVersion:        minVer,
+		PQCStrict:         r.cfg.PQCStrict,
+		RequireClientCert: r.cfg.RequireClientCert,
+		Rotations:         r.rotations.Load(),
+		CurvePreferences:  curves,
+	}
+	if c := r.cert.Load(); c != nil && len(c.Certificate) > 0 {
+		if leaf, err := x509.ParseCertificate(c.Certificate[0]); err == nil {
+			st.SignatureAlgorithm = leaf.SignatureAlgorithm.String()
+			st.ActiveCertNotAfter = leaf.NotAfter.UTC().Format(time.RFC3339)
+		}
+	}
+	return st
+}
+
 // GetCertificate returns the active server certificate for TLS handshakes.
 func (r *CertReloader) GetCertificate(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	c := r.cert.Load()

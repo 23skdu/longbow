@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/binary"
 	"sync"
 )
@@ -13,9 +13,11 @@ const (
 	MerkleDepth = 4
 )
 
-// MerkleNode represents a node in the Merkle Tree
+// MerkleNode represents a node in the Merkle Tree.
+// Internal hashing uses CNSA 2.0 SHA-384 (hash384); Hash preserves the 32-byte wire prefix.
 type MerkleNode struct {
 	Hash     [32]byte
+	hash384  [48]byte
 	Children [MerkleFanout]*MerkleNode
 }
 
@@ -53,38 +55,46 @@ func (t *MerkleTree) Update(id VectorID, ts int64) {
 		nodes[i+1] = node
 	}
 
-	// 2. Update Leaf Hash (XOR or hash atomic updates)
-	// For simplicity, we hash (ID | TS) and XOR into leaf
-	// Using XOR allows commutativity and easier updates
-	h := sha256.New()
+	// 2. Update Leaf Hash with CNSA 2.0 SHA-384(ID | TS) and XOR into leaf for commutativity.
+	h := sha512.New384()
 	_ = binary.Write(h, binary.LittleEndian, uint32(id))
 	_ = binary.Write(h, binary.LittleEndian, ts)
 	itemHash := h.Sum(nil)
 
-	for i := 0; i < 32; i++ {
-		node.Hash[i] ^= itemHash[i]
+	for i := 0; i < 48; i++ {
+		node.hash384[i] ^= itemHash[i]
 	}
+	copy(node.Hash[:], node.hash384[:32])
 
-	// 3. Re-hash parents
+	// 3. Re-hash parents over full 48-byte SHA-384 digests.
+	var empty [48]byte
 	for i := MerkleDepth - 1; i >= 0; i-- {
 		parent := nodes[i]
-		h := sha256.New()
+		h := sha512.New384()
 		for _, child := range parent.Children {
 			if child != nil {
-				h.Write(child.Hash[:])
+				h.Write(child.hash384[:])
 			} else {
-				h.Write(make([]byte, 32)) // Empty child
+				h.Write(empty[:])
 			}
 		}
-		copy(parent.Hash[:], h.Sum(nil))
+		copy(parent.hash384[:], h.Sum(nil))
+		copy(parent.Hash[:], parent.hash384[:32])
 	}
 }
 
-// RootHash returns the current root hash of the Merkle Tree.
+// RootHash returns the 32-byte mesh consistency prefix of the Merkle root.
 func (t *MerkleTree) RootHash() [32]byte {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.root.Hash
+}
+
+// RootHash384 returns the full 48-byte CNSA 2.0 SHA-384 Merkle root digest.
+func (t *MerkleTree) RootHash384() [48]byte {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.root.hash384
 }
 
 // GetNode retrieves the hash and child hashes for a node at the specified path.

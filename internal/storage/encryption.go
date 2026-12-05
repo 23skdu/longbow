@@ -80,6 +80,57 @@ func (ce *CipherEngine) RotateDEK(ctx context.Context) error {
 	return nil
 }
 
+// RotateKeyAndDEK rotates the underlying KEK on the KeyProvider and generates a
+// fresh Data Encryption Key bound to the new KEK while preserving cached older
+// DEKs so existing objects remain decryptable.
+func (ce *CipherEngine) RotateKeyAndDEK(ctx context.Context) (string, error) {
+	if ce == nil {
+		return "", errors.New("storage: encryption at rest is disabled")
+	}
+	newKeyID, err := ce.kp.RotateKey(ctx)
+	if err != nil {
+		return "", fmt.Errorf("storage: rotate master key failed: %w", err)
+	}
+	if err := ce.RotateDEK(ctx); err != nil {
+		return "", err
+	}
+	ce.mu.RLock()
+	activeID := ce.activeWrap.KeyID
+	ce.mu.RUnlock()
+	if activeID != "" {
+		return activeID, nil
+	}
+	return newKeyID, nil
+}
+
+// Posture returns a non-secret StoragePosture summary of active envelope encryption settings.
+func (ce *CipherEngine) Posture() security.StoragePosture {
+	if ce == nil {
+		return security.StoragePosture{
+			EncryptionEnabled: false,
+			EnvelopeVersion:   "none",
+			Suite:             security.CryptoSuite{CipherID: "none", KEMID: security.KEMNone},
+		}
+	}
+	ce.mu.RLock()
+	activeID := ce.activeWrap.KeyID
+	cached := len(ce.dekCache)
+	suite := ce.suite
+	useLBE2 := ce.useLBE2
+	ce.mu.RUnlock()
+	envVer := "LBE1"
+	if useLBE2 {
+		envVer = "LBE2"
+	}
+	return security.StoragePosture{
+		EncryptionEnabled: true,
+		EnvelopeVersion:   envVer,
+		ActiveKeyID:       activeID,
+		CachedDEKs:        cached,
+		Suite:             suite,
+	}
+}
+
 // Seal encrypts plaintext with AES-256-GCM and embeds an envelope header binding aad.
 func (ce *CipherEngine) Seal(plaintext, aad []byte) ([]byte, error) {
 	ce.mu.RLock()

@@ -59,7 +59,8 @@ func PermissionAndDatasetForAction(action *flight.Action) (rbac.Permission, stri
 	case "GetAuditLog", "GetAuditDenialCounts", "ReplicateWAL", "cluster-status", "MeshIdentity", "MeshStatus", "DiscoveryStatus",
 		"GetAutoScaleConfig", "SetAutoScaleConfig", "TriggerShardSplit", "TriggerShardMerge",
 		"TriggerRebalance", "GetClusterTopology",
-		"ListOIDCProviders", "AddOIDCProvider", "RemoveOIDCProvider":
+		"ListOIDCProviders", "AddOIDCProvider", "RemoveOIDCProvider",
+		"GetCryptoPosture", "RotateEncryptionKey":
 		return rbac.PermAdmin, ""
 	case "ExchangeOIDCToken":
 		return rbac.PermRead, ""

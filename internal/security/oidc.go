@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -203,10 +204,13 @@ func (m *OIDCManager) getJWKS(ctx context.Context, cfg OIDCIssuerConfig) (map[st
 		metrics.OIDCJWKSFetchFailures.WithLabelValues(cfg.IssuerURL).Inc()
 		return nil, fmt.Errorf("jwks status %d", resp.StatusCode)
 	}
-	var jwks jose.JSONWebKeySet
-	if err := json.NewDecoder(resp.Body).Decode(&jwks); err != nil {
-		return nil, fmt.Errorf("jwks decode: %w", err)
+	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return nil, fmt.Errorf("jwks read: %w", err)
 	}
+	var jwks jose.JSONWebKeySet
+	_ = json.Unmarshal(rawBody, &jwks)
+
 	keys := make(map[string]interface{}, len(jwks.Keys))
 	for _, k := range jwks.Keys {
 		kid := k.KeyID
@@ -218,6 +222,40 @@ func (m *OIDCManager) getJWKS(ctx context.Context, cfg OIDCIssuerConfig) (map[st
 			continue
 		}
 		keys[kid] = pub.Key
+	}
+
+	// Parse post-quantum ML-DSA JWKs (AKP / OKP with alg MLDSA65 or MLDSA87).
+	var rawSet struct {
+		Keys []struct {
+			Kty string `json:"kty"`
+			Alg string `json:"alg"`
+			Kid string `json:"kid"`
+			Pub string `json:"pub"`
+			X   string `json:"x"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(rawBody, &rawSet); err != nil && len(keys) == 0 {
+		return nil, fmt.Errorf("jwks decode: %w", err)
+	}
+	for _, rk := range rawSet.Keys {
+		if rk.Kid == "" {
+			continue
+		}
+		if _, exists := keys[rk.Kid]; exists {
+			continue
+		}
+		upperAlg := strings.ToUpper(strings.TrimSpace(rk.Alg))
+		if upperAlg == "MLDSA65" || upperAlg == "ML-DSA-65" || upperAlg == "MLDSA87" || upperAlg == "ML-DSA-87" {
+			encPub := rk.Pub
+			if encPub == "" {
+				encPub = rk.X
+			}
+			if encPub != "" {
+				if pk, perr := ParseMLDSAJWKPublicKey(upperAlg, encPub); perr == nil {
+					keys[rk.Kid] = pk
+				}
+			}
+		}
 	}
 	if len(keys) == 0 {
 		return nil, errors.New("jwks contained no usable keys")

@@ -3,7 +3,6 @@ package rbac
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -290,9 +289,9 @@ func (r *RBACManager) loadStoredKey(item secrets.StoredKey) error {
 		ak.KeyID = item.KeyID
 	}
 	if ak.KeyHash == "" {
-		ak.KeyHash = sha256Hash(item.Raw)
+		ak.KeyHash = hashAPIKeySecret(item.Raw)
 	}
-	if ak.KeyHash != sha256Hash(item.Raw) {
+	if !verifyStoredAPIKeyHash(ak.KeyHash, item.Raw) {
 		return fmt.Errorf("stored RBAC key %q does not match its hash", item.KeyID)
 	}
 	if !ak.Enabled {
@@ -589,9 +588,8 @@ func (r *RBACManager) RegisterAPIKeyWithSecret(opts APIKeyOptions, raw string) (
 	if len(raw) < 16 {
 		return nil, fmt.Errorf("bootstrap API key must be at least 16 characters")
 	}
-	hash := sha256Hash(raw)
 	r.mu.RLock()
-	existing := r.apiKeys[hash]
+	existing := r.lookupLocked(raw)
 	r.mu.RUnlock()
 	if existing != nil {
 		// Idempotent restart registration of the same configured bootstrap key.
@@ -632,7 +630,7 @@ func (r *RBACManager) createAPIKey(opts APIKeyOptions, keyStr string) (*APIKey, 
 	if secrets.IsNamespacePolicyKeyID(keyID) {
 		return nil, fmt.Errorf("invalid API key id %q: reserved for namespace policies", keyID)
 	}
-	keyHash := sha256Hash(keyStr)
+	keyHash := hashAPIKeySecret(keyStr)
 
 	var expiresAt *time.Time
 	if opts.TTL > 0 {
@@ -820,9 +818,12 @@ func (r *RBACManager) GetAPIKey(keyStr string) (*APIKey, bool) {
 
 func (r *RBACManager) lookupLocked(keyStr string) *APIKey {
 	if ak, ok := r.apiKeys[keyStr]; ok {
-		return ak // already a SHA-256 hash
+		return ak // already a hashed key identifier
 	}
-	if ak, ok := r.apiKeys[sha256Hash(keyStr)]; ok {
+	if ak, ok := r.apiKeys[hashAPIKeySecret(keyStr)]; ok {
+		return ak
+	}
+	if ak, ok := r.apiKeys[legacySHA256Hash(keyStr)]; ok {
 		return ak
 	}
 	return r.keyIDs[keyStr]
@@ -1141,11 +1142,6 @@ func generateKeyID() (string, error) {
 		return "", fmt.Errorf("generate API key id: %w", err)
 	}
 	return "key_" + hex.EncodeToString(idBytes), nil
-}
-
-func sha256Hash(s string) string {
-	h := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(h[:])
 }
 
 func copyStringMap(in map[string]string) map[string]string {

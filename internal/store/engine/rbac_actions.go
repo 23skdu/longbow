@@ -389,6 +389,8 @@ func (s *VectorStore) handleRBACAction(action *flight.Action, stream flight.Flig
 			"expires_at": ak.ExpiresAt,
 		})
 		return true, stream.Send(&flight.Result{Body: body})
+	case "GetCryptoPosture", "RotateEncryptionKey":
+		return s.handleCryptoAction(ctx, action, stream)
 	}
 	return false, nil
 }

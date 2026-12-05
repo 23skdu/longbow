@@ -216,6 +216,8 @@ func (s *VectorStore) RegisterHTTPHandlers(mux *http.ServeMux) {
 	mux.Handle("/api/v1/usage", s.httpAuthWrap(PermRead, s.GetUsageMeter().HTTPHandler()))
 	mux.Handle("/api/v1/usage/export", s.httpAuthWrap(PermRead, s.GetUsageMeter().ExportHTTPHandler()))
 	mux.Handle("/api/v1/admin/usage", s.httpGlobalAuthWrap(PermManageTenant, s.adminUsageHTTPHandler()))
+	mux.Handle("/api/v1/admin/crypto", s.httpGlobalAuthWrap(PermAdmin, s.adminCryptoHTTPHandler()))
+	mux.Handle("/api/v1/admin/crypto/rotate", s.httpGlobalAuthWrap(PermAdmin, s.adminCryptoRotateHTTPHandler()))
 
 	mux.Handle("/api/v1/search", s.httpAuthWrap(PermRead, s.EdgeSearchHTTPHandler()))
 	mux.Handle("/api/v1/search/federated", s.httpAuthWrap(PermRead, s.federatedSearchHTTPHandler()))

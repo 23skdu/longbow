@@ -33,7 +33,8 @@ func TestReplicationChecksumVerification(t *testing.T) {
 	}
 
 	checksum := ComputeReplicationChecksum(event)
-	require.Len(t, checksum, 64)
+	require.True(t, strings.HasPrefix(checksum, "sha384:"))
+	require.Len(t, checksum, 103)
 	require.True(t, VerifyReplicationChecksum(event))
 
 	event.Checksum = checksum
@@ -60,8 +61,8 @@ func FuzzReplicationChecksum(f *testing.F) {
 		}
 
 		checksum := ComputeReplicationChecksum(event)
-		if len(checksum) != 64 {
-			t.Fatalf("checksum length = %d, want 64", len(checksum))
+		if !strings.HasPrefix(checksum, "sha384:") || len(checksum) != 103 {
+			t.Fatalf("checksum = %q (len=%d), want sha384 prefix and len 103", checksum, len(checksum))
 		}
 		if again := ComputeReplicationChecksum(event); again != checksum {
 			t.Fatalf("checksum is not deterministic: %q != %q", again, checksum)

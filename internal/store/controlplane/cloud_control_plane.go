@@ -3,7 +3,7 @@ package controlplane
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -282,20 +282,23 @@ func validateReplicationMode(m ReplicationMode) ReplicationMode {
 }
 
 func computeReplicationChecksum(ev ReplicationEvent) string {
-	h := sha256.New()
+	h := sha512.New384()
 	_, _ = fmt.Fprintf(h, "%s|%s|%d|%s|%s|%s|%d",
 		ev.ClusterID, ev.SourceRegion, ev.LSN, ev.Dataset, ev.Op, ev.ID, len(ev.Vector))
 	for _, v := range ev.Vector {
 		_, _ = fmt.Fprintf(h, "|%.6g", v)
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return "sha384:" + hex.EncodeToString(h.Sum(nil))
 }
 
 func verifyReplicationChecksum(ev ReplicationEvent) bool {
 	if ev.Checksum == "" {
 		return true
 	}
-	return ev.Checksum == computeReplicationChecksum(ev)
+	if strings.HasPrefix(ev.Checksum, "sha384:") {
+		return ev.Checksum == computeReplicationChecksum(ev)
+	}
+	return ev.Checksum == legacyComputeReplicationSHA256(ev)
 }
 
 func cloneCloudCluster(cl *CloudCluster) *CloudCluster {

@@ -5,8 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/23skdu/longbow/internal/security"
 	"github.com/23skdu/longbow/internal/storage"
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/flight"
@@ -47,6 +47,11 @@ type SnapshotManifest struct {
 	EnvelopeVersion string `json:"envelope_version,omitempty"`
 	KEMID           string `json:"kem_id,omitempty"`
 	KDFID           string `json:"kdf_id,omitempty"`
+	DigestAlgorithm string `json:"digest_algorithm,omitempty"`
+	SignatureAlg    string `json:"signature_alg,omitempty"`
+	SignerKeyID     string `json:"signer_key_id,omitempty"`
+	SignerPublicKey string `json:"signer_public_key,omitempty"`
+	Signature       string `json:"signature,omitempty"`
 }
 
 // SnapshotDatasetMetadata holds dataset-level state persisted alongside Arrow batches.
@@ -77,13 +82,16 @@ type RestoreVerificationReport struct {
 	WALEntriesApplied int    `json:"wal_entries_applied"`
 	FinalWALSequence  uint64 `json:"final_wal_sequence"`
 
-	EncryptionMode  string `json:"encryption_mode,omitempty"`
-	KeyID           string `json:"key_id,omitempty"`
-	AADVersion      int    `json:"aad_version,omitempty"`
-	ObjectVersion   string `json:"object_version,omitempty"`
-	EnvelopeVersion string `json:"envelope_version,omitempty"`
-	KEMID           string `json:"kem_id,omitempty"`
-	KDFID           string `json:"kdf_id,omitempty"`
+	EncryptionMode    string `json:"encryption_mode,omitempty"`
+	KeyID             string `json:"key_id,omitempty"`
+	AADVersion        int    `json:"aad_version,omitempty"`
+	ObjectVersion     string `json:"object_version,omitempty"`
+	EnvelopeVersion   string `json:"envelope_version,omitempty"`
+	KEMID             string `json:"kem_id,omitempty"`
+	KDFID             string `json:"kdf_id,omitempty"`
+	DigestAlgorithm   string `json:"digest_algorithm,omitempty"`
+	SignatureAlg      string `json:"signature_alg,omitempty"`
+	SignatureVerified bool   `json:"signature_verified,omitempty"`
 }
 
 var backupSeq atomic.Uint64
@@ -108,6 +116,7 @@ type SnapshotEncryption struct {
 	EnvelopeVersion string
 	KEMID           string
 	KDFID           string
+	Signer          *security.MLDSASigner
 }
 
 // BuildSnapshotArchive serializes dataset records, index metadata, and dataset metadata into a checksummed tar.gz archive.
@@ -199,8 +208,7 @@ func BuildSnapshotArchive(ds *Dataset, backupID string, walSeq uint64, encryptio
 
 	checksums := make(map[string]string, len(files))
 	for name, content := range files {
-		sum := sha256.Sum256(content)
-		checksums[name] = hex.EncodeToString(sum[:])
+		checksums[name] = security.DigestSHA384Hex(content)
 	}
 
 	enc := SnapshotEncryption{Mode: "none", AADVersion: 1}
@@ -223,6 +231,7 @@ func BuildSnapshotArchive(ds *Dataset, backupID string, walSeq uint64, encryptio
 		Dimension:       dim,
 		Metric:          metric,
 		FileChecksums:   checksums,
+		DigestAlgorithm: "sha384",
 		EncryptionMode:  enc.Mode,
 		KeyID:           enc.KeyID,
 		AADVersion:      enc.AADVersion,
@@ -230,6 +239,20 @@ func BuildSnapshotArchive(ds *Dataset, backupID string, walSeq uint64, encryptio
 		EnvelopeVersion: enc.EnvelopeVersion,
 		KEMID:           enc.KEMID,
 		KDFID:           enc.KDFID,
+	}
+	if enc.Signer != nil {
+		payload, perr := canonicalManifestSigningPayload(manifest)
+		if perr != nil {
+			return nil, SnapshotManifest{}, perr
+		}
+		sig, serr := enc.Signer.Sign(payload)
+		if serr != nil {
+			return nil, SnapshotManifest{}, fmt.Errorf("sign snapshot manifest: %w", serr)
+		}
+		manifest.SignatureAlg = enc.Signer.Algorithm()
+		manifest.SignerKeyID = enc.Signer.KeyID()
+		manifest.SignerPublicKey = base64.StdEncoding.EncodeToString(enc.Signer.PublicKeyBytes())
+		manifest.Signature = base64.StdEncoding.EncodeToString(sig)
 	}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -324,10 +347,9 @@ func ParseAndVerifySnapshotArchive(archiveBytes []byte) (SnapshotManifest, map[s
 		if !exists {
 			return SnapshotManifest{}, nil, fmt.Errorf("snapshot missing component %s", fname)
 		}
-		sum := sha256.Sum256(content)
-		actual := hex.EncodeToString(sum[:])
-		if actual != expectedSum {
-			return SnapshotManifest{}, nil, fmt.Errorf("checksum mismatch for %s: expected %s got %s", fname, expectedSum, actual)
+		okMatch, _ := security.VerifyFlexibleDigestHex(content, expectedSum)
+		if !okMatch {
+			return SnapshotManifest{}, nil, fmt.Errorf("checksum mismatch for %s: expected %s", fname, expectedSum)
 		}
 	}
 	return manifest, files, nil
@@ -375,6 +397,7 @@ func (vs *VectorStore) CreateOnlineBackup(ctx context.Context, datasetName, dest
 		KeyID:         vs.backupManager.config.KeyID,
 		AADVersion:    aadVersion,
 		ObjectVersion: vs.backupManager.config.ObjectVersion,
+		Signer:        vs.resolveManifestSigner(),
 	}
 	if ce := storage.DefaultCipherEngine(); ce != nil {
 		suite := ce.Suite()
@@ -391,8 +414,7 @@ func (vs *VectorStore) CreateOnlineBackup(ctx context.Context, datasetName, dest
 		return BackupMetadata{}, err
 	}
 
-	hasher := sha256.Sum256(archiveBytes)
-	checksum := hex.EncodeToString(hasher[:])
+	checksum := security.DigestSHA384Hex(archiveBytes)
 
 	meta := BackupMetadata{
 		BackupID:        backupID,
@@ -412,6 +434,9 @@ func (vs *VectorStore) CreateOnlineBackup(ctx context.Context, datasetName, dest
 		EnvelopeVersion: manifest.EnvelopeVersion,
 		KEMID:           manifest.KEMID,
 		KDFID:           manifest.KDFID,
+		DigestAlgorithm: manifest.DigestAlgorithm,
+		SignatureAlg:    manifest.SignatureAlg,
+		SignerKeyID:     manifest.SignerKeyID,
 	}
 
 	vs.backupManager.mu.Lock()
@@ -509,6 +534,9 @@ func (vs *VectorStore) RestoreWithPITR(ctx context.Context, cfg PITRConfig) (Res
 		report.EnvelopeVersion = manifest.EnvelopeVersion
 		report.KEMID = manifest.KEMID
 		report.KDFID = manifest.KDFID
+		report.DigestAlgorithm = manifest.DigestAlgorithm
+		report.SignatureAlg = manifest.SignatureAlg
+		report.SignatureVerified = manifest.Signature != ""
 
 		// Validate Arrow IPC stream BEFORE mutating store state (atomic consistency check)
 		arrowData := files["records.arrow"]

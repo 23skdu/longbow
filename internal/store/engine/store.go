@@ -225,7 +225,9 @@ type VectorStore struct {
 	auditLogger *security.AuditLogger
 
 	// OIDC federation (AWS/Google IAM)
-	oidcManager *security.OIDCManager
+	oidcManager    *security.OIDCManager
+	certReloader   *security.CertReloader
+	manifestSigner *security.MLDSASigner
 
 	// Lazily-initialized enterprise and extended feature suite (Items 5-15)
 	featuresMu sync.Mutex

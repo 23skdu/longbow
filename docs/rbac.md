@@ -1,10 +1,10 @@
 # RBAC, Namespace ACLs, API Keys & OIDC Federation
 
 Longbow **always enforces** Role-Based Access Control (RBAC) and Row-Level
-Security (RLS) across **Arrow Flight gRPC** (Data Plane `:3000` and Control
+Security (RLS) (`admin`, `tenant-admin`, `writer`, `ingest-only`, `reader`) across **Arrow Flight gRPC** (Data Plane `:3000` and Control
 Plane `:3001`), the **RDMA gRPC** handshake, **WebSocket CDC** (`/ws`), **HTTP
 REST v1** (`/api/v1/*`, served on the REST/metrics listener), and **GraphQL**
-(`/api/v1/graphql`). OIDC federation is optional and additive; when enabled it
+(`/api/v1/graphql`). See [Encryption & Post-Quantum Cryptography](encryption.md) for API key `SHA-384` hashing, `ML-DSA` token signing, and PQ TLS/mTLS details. OIDC federation is optional and additive; when enabled it
 supplies identities to the same authorization model.
 
 There is no RBAC off switch. `LONGBOW_RBAC_ENABLED` is accepted only for

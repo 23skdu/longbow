@@ -18,4 +18,5 @@ Maintainer- and contributor-only documents for Longbow. User-facing guides remai
 
 ## Internals
 
+- [Encryption & Post-Quantum Cryptography](../encryption.md) — `LBE2` streaming AEAD, FIPS 203 `ML-KEM`/HPKE, FIPS 204 `ML-DSA`, PQ TLS 1.3, and CNSA 2.0 integrity.
 - [SIMD Architecture & Dispatch](simd-architecture.md) — runtime dispatch, kernel families, and fallback layers.

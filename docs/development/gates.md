@@ -175,16 +175,18 @@ markdownlint -c .markdownlint.json "docs/**/*.md"
 
 ```bash
 govulncheck ./...
-gosec -exclude=G115 -quiet ./...
+gosec -quiet ./...
 ./scripts/check_oidc_federation_security.sh
+./scripts/check_remote_backup_encryption.sh
 gitleaks detect --source . --no-git --exit-code 1
 trivy fs --severity HIGH,CRITICAL .
 ```
 
 - **Description**:
   - `govulncheck`: Scans all direct and transitive Go dependencies against the official Go Vulnerability Database (National Vulnerability Database + Go Security Team bulletins).
-  - `gosec`: Inspects the Go AST for security vulnerabilities, including unhandled errors, slice bounds overflows, memory disclosure, unsafe pointer arithmetic, and insecure randomness.
-  - `sec-oidc`: Runs [`scripts/check_oidc_federation_security.sh`](https://github.com/23skdu/longbow/blob/main/scripts/check_oidc_federation_security.sh) to check for hardcoded cloud credentials and run targeted OIDC/RBAC/TLS security tests.
+  - `gosec`: Inspects the Go AST for security vulnerabilities (`make sec-gosec` runs with zero issues across the repository, while pre-commit excludes `G115` during rapid staged checks).
+  - `sec-oidc`: Runs [`scripts/check_oidc_federation_security.sh`](https://github.com/23skdu/longbow/blob/main/scripts/check_oidc_federation_security.sh) to check for hardcoded cloud credentials and run targeted OIDC/AWS IAM/RBAC/TLS security tests.
+  - `remote-backup-encryption-check`: Runs [`scripts/check_remote_backup_encryption.sh`](https://github.com/23skdu/longbow/blob/main/scripts/check_remote_backup_encryption.sh) to verify S3/GCS SSE-KMS/CMEK headers, `LBE1`/`LBE2` wrapping, and `VerifyOnly` enforcement.
   - `gitleaks`: Scans staged commits and workspace files for leaked credentials or API tokens.
   - `trivy`: Scans the filesystem and container build definitions for known CVEs, secrets, and misconfigurations.
 

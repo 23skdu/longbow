@@ -103,25 +103,27 @@ longbow-cli explain-search -dataset docs -vector 0.1,0.2,0.3,0.4 -text "vector s
 
 ## 5. Security, RBAC, Row-Level Security, OIDC Federation & Audit Log
 
-See [RBAC, Dataset Access Control & OIDC Federation](rbac.md) for the full role/permission matrix, dataset isolation rules, and JWT claim mapping. All commands accept `-api-key` (or `LONGBOW_API_KEY` env var); `oidc-exchange` accepts `-token` (or `LONGBOW_OIDC_TOKEN`).
+See [RBAC, Dataset Access Control & OIDC Federation](rbac.md) and [Encryption & PQC](encryption.md) for the full role/permission matrix, PKI/TLS setup, dataset isolation rules, and JWT claim mapping. All commands accept `-api-key` (or `LONGBOW_API_KEY` env var); `oidc-exchange` accepts `-token` (or `LONGBOW_OIDC_TOKEN`).
 
 ### RBAC, RLS & Audit Commands
 
 | Command | Flags | Description |
 | :--- | :--- | :--- |
-| `create-api-key` | `-name <n> [-role reader\|ingest-only\|writer\|tenant-admin\|admin] [-tenant <ns>] [-datasets d1,d2] [-row-filters '<json>'] [-ttl 0] [-api-key <k>]` | Issue a new SHA-256 API key (`CreateAPIKey`; roles also accept `read-only` / `read-write`) |
+| `create-api-key` | `-name <n> [-role reader\|ingest-only\|writer\|tenant-admin\|admin] [-tenant <ns>] [-datasets d1,d2] [-row-filters '<json>'] [-ttl 0] [-api-key <k>]` | Issue a new CNSA 2.0 `SHA-384` API key (`CreateAPIKey`; roles also accept `read-only` / `read-write`) |
 | `rotate-api-key` | `-key <raw-key> [-grace 3600] [-api-key <k>]` | Rotate an API key with an overlap grace period (`RotateAPIKey`) |
 | `revoke-api-key` | `-key <raw-key-or-id> [-api-key <k>]` | Immediately revoke an API key (`RevokeAPIKey`) |
 | `list-api-keys` | `[-uri <uri>] [-api-key <k>]` | List redacted API key metadata (`ListAPIKeys`) |
 | `set-rls-policy` | `-tenant <t> -dataset <ds> -field <col> [-op eq\|neq\|in\|contains] -values <v1,v2>` | Configure a Row-Level Security metadata filter (`SetRLSPolicy`) |
 | `audit-log` | `[-tenant <t>] [-limit 50]` | Fetch structured security and data-access audit log events (`GetAuditLog`) |
 
+| `cert-gen` | `[-out-dir ./certs] [-cn localhost] [-org Longbow] [-dns localhost,*.longbow.svc.cluster.local] [-ip 127.0.0.1,::1] [-uri <spiffe>] [-days 90] [-key-type ecdsa-p384\|ecdsa-p256\|ed25519\|mldsa65\|mldsa87]` | Generate self-signed CA + server/client mTLS certificate bundle (`security.GenerateCertBundle`) |
+
 ### OIDC Federation Commands (AWS IRSA, Google IAM & Generic OIDC)
 
 | Command | Flags | Description |
 | :--- | :--- | :--- |
 | `oidc-list-providers` | `[-uri <uri>] [-api-key <k>]` | List configured OIDC federation providers (`ListOIDCProviders`, requires `admin`) |
-| `oidc-add-provider` | `-provider generic\|aws\|google -issuer <url> [-jwks <url>] [-audience longbow] [-tenant-claim tenant_id] [-role-claim groups] [-row-filter-claim row_filters] [-admin-claim role] [-admin-value admin] [-trust-arn <arn>] [-api-key <k>]` | Register or update an OIDC federation provider (`AddOIDCProvider`, requires `admin`) |
+| `oidc-add-provider` | `-provider generic\|aws\|google -issuer <url> [-jwks <url>] [-audience longbow] [-tenant-claim tenant_id] [-role-claim groups] [-row-filter-claim row_filters] [-admin-claim role] [-admin-value admin] [-trust-arn <arn>] [-aws-account-id <id>] [-sts-endpoint <url>] [-role-mappings '<json>'] [-strict-role-mapping] [-api-key <k>]` | Register or update an OIDC federation provider (`AddOIDCProvider`, requires `admin`) |
 | `oidc-remove-provider` | `-issuer <url> [-uri <uri>] [-api-key <k>]` | Remove a configured OIDC federation provider (`RemoveOIDCProvider`, requires `admin`) |
 | `oidc-exchange` | `-token <jwt> [-ttl 900] [-uri <uri>]` | Exchange a federated OIDC JWT for a short-lived Longbow session API key (max TTL 3600s, `ExchangeOIDCToken`) |
 
@@ -152,7 +154,7 @@ longbow-cli oidc-exchange -token "$LONGBOW_OIDC_TOKEN" -ttl 900
 | :--- | :--- | :--- |
 | `backup` | `[-dataset <ds>] [-dest <dir>]` | Trigger an online checksummed snapshot backup (`TriggerBackup`) |
 | `list-backups` | `-uri <uri>` | List available backup manifests (`ListBackups`) |
-| `verify-backup` | `-backup-id <id>` | Verify SHA-256 file checksums and encryption-at-rest attestation (`encryption_mode`, `key_id`, `aad_version`, `object_version`) of a backup manifest (`VerifyBackup`) |
+| `verify-backup` | `-backup-id <id>` | Verify `SHA-384` (or legacy `SHA-256`) file checksums, `ML-DSA` manifest signature, and encryption-at-rest attestation (`encryption_mode`, `key_id`, `aad_version`, `object_version`, `envelope_version`, `kem_id`, `kdf_id`) (`VerifyBackup`) |
 | `restore` | `-backup-id <id> [-dataset <ds>] [-pitr-ts <unix-ns>]` | Restore a backup and optionally replay WAL entries up to `-pitr-ts` (`RestoreBackup`) |
 
 ```bash

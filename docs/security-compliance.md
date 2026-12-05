@@ -1,6 +1,6 @@
 # Security, Encryption & Compliance Guide (SOC2 / GDPR)
 
-Longbow provides multi-tenant isolation, role-based access control, TLS/mTLS transport security, envelope key management, AES-256-GCM encryption at rest, and tamper-evident audit logging across Arrow Flight gRPC and HTTP endpoints.
+Longbow provides multi-tenant isolation, role-based access control, PQ TLS 1.3 / mTLS transport security, `ML-KEM`/HPKE envelope key management, `LBE2` streaming AES-256-GCM encryption at rest, FIPS 204 `ML-DSA` signatures, CNSA 2.0 `SHA-384` digests, and tamper-evident audit logging across Arrow Flight gRPC and HTTP endpoints. See [Encryption & Post-Quantum Cryptography](encryption.md) for full `LBE2` wire layouts, key schedules, and PQC benchmarks.
 
 ---
 

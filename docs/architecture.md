@@ -297,11 +297,16 @@ longbow-cli export -dataset my-collection -file gs://my-bucket/exports/today.arr
 #### Remote Backup Encryption
 
 S3/GCS backup and snapshot objects require an approved encryption mode. Longbow
-seals objects client-side with `LONGBOW_ENCRYPTION_AT_REST=true` or uses
-provider-managed SSE-KMS (S3) / CMEK (GCS). `verify-backup` reports
-`encryption_mode`, `key_id`, `aad_version`, and `object_version` from the snapshot
-manifest; legacy plaintext remote objects are rejected by default.
-
+seals objects client-side with `LONGBOW_ENCRYPTION_AT_REST=true` (`LBE1` or
+64 KiB chunked streaming `LBE2` with `ML-KEM`/HPKE wrapping) or uses
+provider-managed SSE-KMS (S3, including Bucket Keys, captured `VersionId`, and
+IRSA/EKS Pod Identity/STS `AssumeRole` credentials) / CMEK (GCS).
+`verify-backup` reports `encryption_mode`, `key_id`, `aad_version`,
+`object_version`, `envelope_version`, `kem_id`, `kdf_id`, `digest_algorithm`,
+and `ML-DSA` signature verification from the snapshot manifest; legacy
+plaintext remote objects are rejected by default. See
+[Encryption & Post-Quantum Cryptography](encryption.md) for wire formats and
+migration helpers (`MigrateRemoteObjectToEncrypted` / `ReencryptRemoteObject`).
 
 ### 3.9 Tiered Storage Configuration
 

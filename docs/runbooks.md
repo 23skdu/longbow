@@ -191,7 +191,8 @@ When an alert fires in Longbow:
   - Query audit log via `longbow-cli audit-log` or `GET /api/v1/rbac/audit` to identify failing subjects or `jti` replay spikes.
   - Verify clock synchronization (`ntpd`/`chrony`) if failures report `token is expired` or `token used before issued`.
 - **Mitigation**:
-  - If failure reason is `disallowed alg`, confirm the IdP signs tokens with `RS256` or `ES256` (Longbow rejects `HS*` and `none`).
+  - If failure reason is `disallowed alg`, confirm the IdP signs tokens with `RS256`, `ES256`, `MLDSA65`, or `MLDSA87` (Longbow rejects `HS*` and `none`).
+  - If failure reason is `trust policy`, `account`, or `strict role mapping` on AWS IAM/EKS federation, inspect `aws_account_id`, `trust_policy_arn`, and `role_mappings` (`GET /api/v1/oidc/providers`), plus `longbow_aws_iam_federation_total`.
   - If failure reason is `missing kid` or unknown `kid`, check JWKS rotation status and verify `jwks_url` connectivity.
   - If replay (`jti`) spikes are observed from an unexpected source, revoke active short-lived sessions and investigate potential token leakage.
 
@@ -205,3 +206,11 @@ When an alert fires in Longbow:
 - **Mitigation**:
   - Restore network/egress path to the OIDC IdP or update the issuer `jwks_url` via `POST /api/v1/oidc/providers` or `longbow-cli oidc-add-provider`.
   - Cached JWKS keys continue validating existing key IDs until `RefreshInterval` expires or an unseen `kid` is encountered.
+
+---
+
+## 9. PQC TLS, Key Rotation & Remote Backup Crypto Posture
+
+- Inspect live sanitized TLS, `LBE2`, `ML-KEM`/HPKE, OIDC, RBAC, and backup manifest state via `GET /api/v1/admin/crypto` or Flight `GetCryptoPosture` (global `admin` key required).
+- Rotate active envelope KEK/DEK pairs without invalidating historical encrypted objects via `POST /api/v1/admin/crypto/rotate` or Flight `RotateEncryptionKey`.
+- If `LONGBOW_PQC_STRICT=true` rejects legacy TLS 1.2 or non-ML-KEM peers, monitor `longbow_pqc_tls_handshakes_total{status="rejected"}` and upgrade client TLS 1.3 stacks to hybrid `X25519MLKEM768` / `SecP384r1MLKEM1024`. See [Encryption & Post-Quantum Cryptography](encryption.md).

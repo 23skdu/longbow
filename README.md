@@ -208,6 +208,7 @@ docker run -p 3000:3000 -p 3001:3001 -p 9090:9090 longbow
 - [Deployment & Configuration](docs/deploy.md)
 - [Features & Competitive Landscape](docs/features.md)
 - [Roadmap](docs/roadmap.md)
+- [Encryption & Post-Quantum Cryptography](docs/encryption.md)
 - [Security & Compliance](docs/security-compliance.md)
 - [Serverless, Edge SDKs & WASM Client](docs/edge-wasm.md)
 - [Performance Benchmarks](docs/development/performance.md)

@@ -93,9 +93,13 @@ class SecurityMixin:
         row_filter_claim: str = "row_filters",
         admin_claim: str = "role",
         admin_value: str = "admin",
+        role_mappings: Optional[List[Dict[str, Any]]] = None,
+        strict_role_mapping: bool = False,
+        aws_account_id: str = "",
+        sts_endpoint: str = "",
         http_endpoint: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Register an AWS IRSA / EKS / Cognito OIDC federation provider."""
+        """Register an AWS IRSA / EKS / STS OIDC federation provider."""
         cfg: Dict[str, Any] = {
             "provider": "aws",
             "issuer_url": issuer_url,
@@ -113,6 +117,14 @@ class SecurityMixin:
             cfg["jwks_url"] = jwks_url
         if trust_policy_arn:
             cfg["trust_policy_arn"] = trust_policy_arn
+        if role_mappings:
+            cfg["role_mappings"] = role_mappings
+        if strict_role_mapping:
+            cfg["strict_role_mapping"] = True
+        if aws_account_id:
+            cfg["aws_account_id"] = aws_account_id
+        if sts_endpoint:
+            cfg["sts_endpoint"] = sts_endpoint
         if http_endpoint:
             return self.rest_add_oidc_provider(cfg, http_endpoint=http_endpoint)
         return self.add_oidc_provider(cfg)
@@ -225,7 +237,7 @@ class SecurityMixin:
         return self.exchange_oidc_token(tok, ttl_seconds=ttl_seconds, http_endpoint=http_endpoint)
     @staticmethod
     def acquire_aws_web_identity_token() -> str:
-        """Read an AWS IRSA / EKS Pod Identity JWT from AWS_WEB_IDENTITY_TOKEN_FILE."""
+        """Read an AWS IRSA Web Identity JWT from AWS_WEB_IDENTITY_TOKEN_FILE."""
         import os
 
         token_file = os.environ.get("AWS_WEB_IDENTITY_TOKEN_FILE", "").strip()
@@ -236,6 +248,35 @@ class SecurityMixin:
         if not tok:
             raise ValueError("AWS web identity token file is empty")
         return tok
+
+    @staticmethod
+    def acquire_aws_pod_identity_credentials() -> Dict[str, Any]:
+        """Fetch temporary IAM credentials from the EKS Pod Identity Agent."""
+        import json
+        import os
+        import urllib.request
+
+        full_uri = os.environ.get("AWS_CONTAINER_CREDENTIALS_FULL_URI", "").strip()
+        if not full_uri:
+            rel_uri = os.environ.get("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "").strip()
+            if rel_uri:
+                full_uri = f"http://169.254.170.2{rel_uri}"
+        if not full_uri:
+            raise ValueError("AWS_CONTAINER_CREDENTIALS_FULL_URI is not set")
+
+        auth_tok = os.environ.get("AWS_CONTAINER_AUTHORIZATION_TOKEN", "").strip()
+        auth_file = os.environ.get("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "").strip()
+        if auth_file:
+            with open(auth_file, "r", encoding="utf-8") as fh:
+                auth_tok = fh.read().strip()
+
+        headers = {"Authorization": auth_tok} if auth_tok else {}
+        req = urllib.request.Request(full_uri, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=5) as resp:  # nosec B310 - EKS Pod Identity agent URI
+            data = json.loads(resp.read().decode("utf-8"))
+        if not data.get("AccessKeyId") or not data.get("SecretAccessKey"):
+            raise ValueError("EKS Pod Identity response missing temporary credentials")
+        return data
     @staticmethod
     def acquire_google_id_token(
         audience: str,

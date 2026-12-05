@@ -366,7 +366,14 @@ s3:
   prefix: "" # Optional key prefix (e.g., "prod/vectors")
   region: "us-east-1"
   usePathStyle: false # Set true for MinIO
-  # Credentials - use existingSecret or provide directly (not recommended)
+  # Remote encryption & IAM / IRSA / EKS Pod Identity controls:
+  encryptionMode: "" # e.g. "sse-kms", "sse-s3", "client"
+  kmsKeyId: ""
+  bucketKeyEnabled: false
+  useIAMRole: false # Set true to use IRSA / EKS Pod Identity without static keys
+  assumeRoleArn: ""
+  externalId: ""
+  # Credentials - use existingSecret or IRSA/Pod Identity (preferred over static keys)
   existingSecret: ""
   existingSecretAccessKeyKey: "access-key-id" # checkov:skip=CKV_SECRET_6: not a secret, config key name
   existingSecretSecretKeyKey: "secret-access-key" # checkov:skip=CKV_SECRET_6: not a secret, config key name
@@ -495,10 +502,34 @@ podDisruptionBudget:
   enabled: false
   minAvailable: 1
 
-# OIDC Federation (AWS/Google IAM)
+# OIDC Federation (AWS IRSA / EKS Pod Identity / Google IAM)
 oidc:
   enabled: false
-  issuers: []  # list of OIDC issuer configs
+  issuers: []  # list of OIDC issuer configs (supports role_mappings & trust_policy_arn)
+
+# TLS / mTLS & Post-Quantum Strictness
+tls:
+  enabled: false
+  existingSecret: "" # Kubernetes TLS Secret mounted at /etc/longbow/tls
+  certFile: "/etc/longbow/tls/tls.crt"
+  keyFile: "/etc/longbow/tls/tls.key"
+  caFile: "/etc/longbow/tls/ca.crt"
+  requireClientCert: false
+  minVersion: "1.3"
+  pqcStrict: false
+
+# At-Rest Envelope Encryption & KMS (Local / Vault / ML-KEM / HPKE)
+encryption:
+  enabled: false
+  provider: "local" # local, env, vault, mlkem768, mlkem1024, hpke-mlkem768-x25519, hpke-mlkem1024-p384
+  existingSecret: "" # Kubernetes Secret containing kms master key or vault token
+  existingSecretKey: "master-key" # checkov:skip=CKV_SECRET_6: key name reference, not a secret
+  vaultAddr: ""
+  vaultMount: "transit"
+  vaultKeyName: ""
+  pqcEnabled: false
+  kemAlgorithm: "hpke-mlkem768-x25519"
+  signatureAlgorithm: "mldsa65"
 
 # RBAC is always enforced; these values configure its bootstrap admin and the
 # durable store that holds API keys across restarts.

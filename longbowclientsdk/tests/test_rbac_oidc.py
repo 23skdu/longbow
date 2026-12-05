@@ -306,6 +306,31 @@ class TestLongbowClientRBACAndOIDC(unittest.TestCase):
             self.assertEqual(res_aws["token"], "lb_aws_sess")
             self.assertEqual(client.api_key, "lb_aws_sess")
 
+        with (
+            patch.dict(
+                "os.environ",
+                {
+                    "AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://169.254.170.23/v1/credentials",
+                    "AWS_CONTAINER_AUTHORIZATION_TOKEN": "pod-auth-secret",
+                },
+            ),
+            patch(
+                "urllib.request.urlopen",
+                return_value=_FakeHTTPResponse(
+                    {
+                        "AccessKeyId": "ASIAEXAMPLE",
+                        "SecretAccessKey": "secret",
+                        "Token": "sess-token",
+                        "Expiration": "2026-12-05T00:00:00Z",
+                    }
+                ),
+            ) as mock_urlopen,
+        ):
+            pod_creds = LongbowClient.acquire_aws_pod_identity_credentials()
+            self.assertEqual(pod_creds["AccessKeyId"], "ASIAEXAMPLE")
+            req_obj = mock_urlopen.call_args[0][0]
+            self.assertEqual(req_obj.headers.get("Authorization"), "pod-auth-secret")
+
         with patch("urllib.request.urlopen", return_value=_FakeHTTPResponse({"providers": [{"provider": "aws"}]})):
             self.assertEqual(client.rest_list_oidc_providers(), [{"provider": "aws"}])
             self.assertEqual(
@@ -314,6 +339,16 @@ class TestLongbowClientRBACAndOIDC(unittest.TestCase):
                         "provider": "aws",
                         "issuer_url": "https://oidc.eks.us-east-1.amazonaws.com/id/ABC",
                         "audience": "sts.amazonaws.com",
+                        "aws_account_id": "123456789012",
+                        "strict_role_mapping": True,
+                        "role_mappings": [
+                            {
+                                "iam_role_arn": "arn:aws:iam::123456789012:role/longbow-*",
+                                "namespace": "default",
+                                "service_account": "longbow-sa",
+                                "roles": ["reader"],
+                            }
+                        ],
                     }
                 ),
                 {"providers": [{"provider": "aws"}]},

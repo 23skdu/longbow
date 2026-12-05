@@ -89,18 +89,26 @@ func NewSnapshotBackendForURIWithConfig(ctx context.Context, dest string, cfg Ba
 			}
 		}
 		bucketKey := strings.EqualFold(strings.TrimSpace(os.Getenv("LONGBOW_BACKUP_BUCKET_KEY_ENABLED")), "true")
+		useDefaultCreds := strings.EqualFold(strings.TrimSpace(os.Getenv("LONGBOW_S3_USE_IAM_ROLE")), "true") ||
+			strings.TrimSpace(os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE")) != "" ||
+			strings.TrimSpace(os.Getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI")) != "" ||
+			strings.TrimSpace(os.Getenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")) != ""
 		backend, err := storage.NewS3Backend(&storage.S3BackendConfig{
-			Bucket:            u.Host,
-			Prefix:            strings.TrimPrefix(u.Path, "/"),
-			AccessKeyID:       os.Getenv("AWS_ACCESS_KEY_ID"),
-			SecretAccessKey:   os.Getenv("AWS_SECRET_ACCESS_KEY"),
-			Region:            os.Getenv("AWS_REGION"),
-			Endpoint:          os.Getenv("AWS_ENDPOINT_URL"),
-			UsePathStyle:      os.Getenv("AWS_ENDPOINT_URL") != "",
-			EncryptionMode:    mode,
-			SSEKMSKeyID:       kmsKey,
-			BucketKeyEnabled:  bucketKey,
-			RequireEncryption: cfg.RequireEncryption,
+			Bucket:                u.Host,
+			Prefix:                strings.TrimPrefix(u.Path, "/"),
+			AccessKeyID:           os.Getenv("AWS_ACCESS_KEY_ID"),
+			SecretAccessKey:       os.Getenv("AWS_SECRET_ACCESS_KEY"),
+			SessionToken:          os.Getenv("AWS_SESSION_TOKEN"),
+			UseDefaultCredentials: useDefaultCreds,
+			AssumeRoleARN:         os.Getenv("LONGBOW_S3_ASSUME_ROLE_ARN"),
+			ExternalID:            os.Getenv("LONGBOW_S3_EXTERNAL_ID"),
+			Region:                os.Getenv("AWS_REGION"),
+			Endpoint:              os.Getenv("AWS_ENDPOINT_URL"),
+			UsePathStyle:          os.Getenv("AWS_ENDPOINT_URL") != "",
+			EncryptionMode:        mode,
+			SSEKMSKeyID:           kmsKey,
+			BucketKeyEnabled:      bucketKey,
+			RequireEncryption:     cfg.RequireEncryption,
 		})
 		if err != nil {
 			return nil, err

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 	"sync"
@@ -17,8 +18,10 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 )
 
 // Connection pool default settings for S3 backend
@@ -33,13 +36,17 @@ const (
 
 // S3BackendConfig holds configuration for the S3 backend
 type S3BackendConfig struct {
-	Endpoint        string // S3-compatible endpoint URL (e.g., "http://localhost:9000" for MinIO)
-	Bucket          string // Bucket name
-	Prefix          string // Optional key prefix for all snapshots
-	AccessKeyID     string // AWS access key
-	SecretAccessKey string // AWS secret key
-	Region          string // AWS region (default: us-east-1)
-	UsePathStyle    bool   // Use path-style addressing (required for MinIO)
+	Endpoint              string // S3-compatible endpoint URL (e.g., "http://localhost:9000" for MinIO)
+	Bucket                string // Bucket name
+	Prefix                string // Optional key prefix for all snapshots
+	AccessKeyID           string // AWS access key
+	SecretAccessKey       string // AWS secret key
+	SessionToken          string // Optional temporary STS session token
+	UseDefaultCredentials bool   // Use AWS SDK default credential chain (IRSA / EKS Pod Identity / IMDSv2)
+	AssumeRoleARN         string // Optional STS AssumeRole ARN for cross-account backups
+	ExternalID            string // Optional STS ExternalId when assuming AssumeRoleARN
+	Region                string // AWS region (default: us-east-1)
+	UsePathStyle          bool   // Use path-style addressing (required for MinIO)
 
 	// Connection pool settings
 	MaxIdleConns        int           // Maximum idle connections (0 = use default)
@@ -62,12 +69,22 @@ type S3BackendConfig struct {
 	RequireEncryption    bool   // fail closed when no approved mode is configured
 }
 
+func hasAWSRuntimeCredentialsInEnv() bool {
+	return strings.TrimSpace(os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE")) != "" ||
+		strings.TrimSpace(os.Getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI")) != "" ||
+		strings.TrimSpace(os.Getenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")) != "" ||
+		(strings.TrimSpace(os.Getenv("AWS_ACCESS_KEY_ID")) != "" && strings.TrimSpace(os.Getenv("AWS_SECRET_ACCESS_KEY")) != "")
+}
+
 // Validate checks the configuration for required fields
 func (c *S3BackendConfig) Validate() error {
 	if c.Bucket == "" {
 		return errors.New("S3 bucket is required")
 	}
-	if c.AccessKeyID == "" || c.SecretAccessKey == "" {
+	if (c.AccessKeyID == "") != (c.SecretAccessKey == "") {
+		return errors.New("S3 credentials are required")
+	}
+	if c.AccessKeyID == "" && c.SecretAccessKey == "" && !c.UseDefaultCredentials && !hasAWSRuntimeCredentialsInEnv() {
 		return errors.New("S3 credentials are required")
 	}
 	return c.ValidateRemoteEncryption()
@@ -199,20 +216,33 @@ func NewS3Backend(cfg *S3BackendConfig) (SnapshotBackend, error) {
 			}
 		})
 
-	// Build AWS config with custom buildable HTTP client
-	awsCfg, err := config.LoadDefaultConfig(context.Background(),
+	// Build AWS config with custom buildable HTTP client. When static keys are
+	// omitted, fall back to the AWS SDK default credential chain (IRSA, EKS Pod
+	// Identity, STS session tokens, and IMDSv2).
+	loadOpts := []func(*config.LoadOptions) error{
 		config.WithRegion(region),
-		config.WithCredentialsProvider(
+		config.WithHTTPClient(buildableClient),
+	}
+	if cfg.AccessKeyID != "" && cfg.SecretAccessKey != "" {
+		loadOpts = append(loadOpts, config.WithCredentialsProvider(
 			credentials.NewStaticCredentialsProvider(
 				cfg.AccessKeyID,
 				cfg.SecretAccessKey,
-				"",
+				cfg.SessionToken,
 			),
-		),
-		config.WithHTTPClient(buildableClient),
-	)
+		))
+	}
+	awsCfg, err := config.LoadDefaultConfig(context.Background(), loadOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load AWS config: %w", err)
+	}
+	if strings.TrimSpace(cfg.AssumeRoleARN) != "" {
+		stsClient := sts.NewFromConfig(awsCfg)
+		awsCfg.Credentials = stscreds.NewAssumeRoleProvider(stsClient, strings.TrimSpace(cfg.AssumeRoleARN), func(o *stscreds.AssumeRoleOptions) {
+			if cfg.ExternalID != "" {
+				o.ExternalID = aws.String(cfg.ExternalID)
+			}
+		})
 	}
 
 	transport := buildableClient.GetTransport()

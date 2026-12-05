@@ -29,21 +29,25 @@ const (
 
 // OIDCIssuerConfig describes a trusted OIDC issuer used for federation.
 type OIDCIssuerConfig struct {
-	Provider        OIDCProviderKind `json:"provider"`
-	IssuerURL       string           `json:"issuer_url"`
-	JWKSURL         string           `json:"jwks_url,omitempty"`
-	Audience        string           `json:"audience"`
-	AllowedAlgs     []string         `json:"allowed_algs,omitempty"`
-	RoleClaim       string           `json:"role_claim,omitempty"`
-	TenantClaim     string           `json:"tenant_claim,omitempty"`
-	NamespaceClaim  string           `json:"namespace_claim,omitempty"`
-	DatasetsClaim   string           `json:"datasets_claim,omitempty"`
-	RowFilterClaim  string           `json:"row_filter_claim,omitempty"`
-	AdminClaim      string           `json:"admin_claim,omitempty"`
-	AdminValue      string           `json:"admin_value,omitempty"`
-	ClockSkew       time.Duration    `json:"clock_skew,omitempty"`
-	RefreshInterval time.Duration    `json:"refresh_interval,omitempty"`
-	TrustPolicyARN  string           `json:"trust_policy_arn,omitempty"` // AWS role ARN / Google principal
+	Provider          OIDCProviderKind `json:"provider"`
+	IssuerURL         string           `json:"issuer_url"`
+	JWKSURL           string           `json:"jwks_url,omitempty"`
+	Audience          string           `json:"audience"`
+	AllowedAlgs       []string         `json:"allowed_algs,omitempty"`
+	RoleClaim         string           `json:"role_claim,omitempty"`
+	TenantClaim       string           `json:"tenant_claim,omitempty"`
+	NamespaceClaim    string           `json:"namespace_claim,omitempty"`
+	DatasetsClaim     string           `json:"datasets_claim,omitempty"`
+	RowFilterClaim    string           `json:"row_filter_claim,omitempty"`
+	AdminClaim        string           `json:"admin_claim,omitempty"`
+	AdminValue        string           `json:"admin_value,omitempty"`
+	ClockSkew         time.Duration    `json:"clock_skew,omitempty"`
+	RefreshInterval   time.Duration    `json:"refresh_interval,omitempty"`
+	TrustPolicyARN    string           `json:"trust_policy_arn,omitempty"` // AWS role ARN / Google principal
+	AWSAccountID      string           `json:"aws_account_id,omitempty"`
+	STSEndpoint       string           `json:"sts_endpoint,omitempty"`
+	RoleMappings      []IAMRoleMapping `json:"role_mappings,omitempty"`
+	StrictRoleMapping bool             `json:"strict_role_mapping,omitempty"`
 }
 
 // OIDCConfig holds federation settings for the security layer.
@@ -92,12 +96,16 @@ func NewOIDCManager(cfg OIDCConfig) *OIDCManager {
 	if cfg.JTICache <= 0 {
 		cfg.JTICache = 1024
 	}
+	httpc, err := NewPQCHTTPClient(10*time.Second, nil)
+	if err != nil {
+		httpc = &http.Client{Timeout: 10 * time.Second}
+	}
 	m := &OIDCManager{
 		config:  cfg,
 		cache:   make(map[string]*jwksCache),
 		jtiSeen: make(map[string]time.Time),
 		jtiMax:  cfg.JTICache,
-		httpc:   &http.Client{Timeout: 10 * time.Second},
+		httpc:   httpc,
 	}
 	return m
 }
@@ -230,6 +238,9 @@ func (m *OIDCManager) ValidateToken(ctx context.Context, rawToken string) (claim
 	}
 	if len(rawToken) == 0 || len(rawToken) > maxOIDCTokenBytes {
 		return nil, errors.New("invalid token length")
+	}
+	if strings.HasPrefix(rawToken, AWSSTSTokenPrefix) {
+		return m.validateAWSSTSToken(ctx, rawToken)
 	}
 	start := time.Now()
 	// peek issuer for metrics labels
@@ -390,6 +401,10 @@ func (m *OIDCManager) ValidateToken(ctx context.Context, rawToken string) (claim
 		}
 	}
 
+	if err := validateAWSIAMTrustPolicy(cfg, oidc); err != nil {
+		return nil, err
+	}
+
 	return oidc, nil
 }
 
@@ -493,7 +508,8 @@ func (c *OIDCClaims) ToTenantContext() *TenantContext {
 			tc.IsAdmin = true
 		}
 	}
-	if len(tc.Roles) == 0 {
+	applyAWSIAMDerivation(cfg, c.Raw, tc)
+	if len(tc.Roles) == 0 && !cfg.StrictRoleMapping {
 		tc.Roles = append(tc.Roles, "reader")
 	}
 	// default permissions based on roles (aligned with store.rolePermissions)
@@ -522,7 +538,7 @@ func (c *OIDCClaims) ToTenantContext() *TenantContext {
 		}
 	}
 	tc.Permissions = out
-	if len(tc.Permissions) == 0 {
+	if len(tc.Permissions) == 0 && !cfg.StrictRoleMapping {
 		tc.Permissions = []string{"read"}
 	}
 	return tc

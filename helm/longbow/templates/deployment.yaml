@@ -261,6 +261,30 @@ spec:
             - name: LONGBOW_S3_USE_PATH_STYLE
               value: "true"
             {{- end }}
+            {{- if .Values.s3.encryptionMode }}
+            - name: LONGBOW_BACKUP_ENCRYPTION_MODE
+              value: {{ .Values.s3.encryptionMode | quote }}
+            {{- end }}
+            {{- if .Values.s3.kmsKeyId }}
+            - name: LONGBOW_S3_KMS_KEY_ID
+              value: {{ .Values.s3.kmsKeyId | quote }}
+            {{- end }}
+            {{- if .Values.s3.bucketKeyEnabled }}
+            - name: LONGBOW_BACKUP_BUCKET_KEY_ENABLED
+              value: "true"
+            {{- end }}
+            {{- if .Values.s3.useIAMRole }}
+            - name: LONGBOW_S3_USE_IAM_ROLE
+              value: "true"
+            {{- end }}
+            {{- if .Values.s3.assumeRoleArn }}
+            - name: LONGBOW_S3_ASSUME_ROLE_ARN
+              value: {{ .Values.s3.assumeRoleArn | quote }}
+            {{- end }}
+            {{- if .Values.s3.externalId }}
+            - name: LONGBOW_S3_EXTERNAL_ID
+              value: {{ .Values.s3.externalId | quote }}
+            {{- end }}
             {{- if .Values.s3.existingSecret }}
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
@@ -426,6 +450,49 @@ spec:
             - name: LONGBOW_OIDC_ISSUERS
               value: {{ .Values.oidc.issuers | toJson | quote }}
             {{- end }}
+            {{- if .Values.tls.enabled }}
+            - name: LONGBOW_TLS_ENABLED
+              value: "true"
+            - name: LONGBOW_TLS_CERT_FILE
+              value: {{ .Values.tls.certFile | quote }}
+            - name: LONGBOW_TLS_KEY_FILE
+              value: {{ .Values.tls.keyFile | quote }}
+            - name: LONGBOW_TLS_CA_FILE
+              value: {{ .Values.tls.caFile | quote }}
+            - name: LONGBOW_TLS_REQUIRE_CLIENT_CERT
+              value: {{ .Values.tls.requireClientCert | quote }}
+            - name: LONGBOW_TLS_MIN_VERSION
+              value: {{ .Values.tls.minVersion | quote }}
+            - name: LONGBOW_PQC_STRICT
+              value: {{ .Values.tls.pqcStrict | quote }}
+            {{- end }}
+            {{- if .Values.encryption.enabled }}
+            - name: LONGBOW_ENCRYPTION_AT_REST
+              value: "true"
+            - name: LONGBOW_KMS_PROVIDER
+              value: {{ .Values.encryption.provider | quote }}
+            - name: LONGBOW_PQC_ENABLED
+              value: {{ .Values.encryption.pqcEnabled | quote }}
+            - name: LONGBOW_PQC_KEM_ALGORITHM
+              value: {{ .Values.encryption.kemAlgorithm | quote }}
+            - name: LONGBOW_PQC_SIGNATURE_ALGORITHM
+              value: {{ .Values.encryption.signatureAlgorithm | quote }}
+            {{- if .Values.encryption.vaultAddr }}
+            - name: LONGBOW_KMS_VAULT_ADDR
+              value: {{ .Values.encryption.vaultAddr | quote }}
+            - name: LONGBOW_KMS_VAULT_MOUNT
+              value: {{ .Values.encryption.vaultMount | default "transit" | quote }}
+            - name: LONGBOW_KMS_VAULT_KEY_NAME
+              value: {{ .Values.encryption.vaultKeyName | quote }}
+            {{- end }}
+            {{- if .Values.encryption.existingSecret }}
+            - name: LONGBOW_KMS_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.encryption.existingSecret }}
+                  key: {{ .Values.encryption.existingSecretKey | default "master-key" }}
+            {{- end }}
+            {{- end }}
             # RBAC is always enforced. LONGBOW_RBAC_ENABLED is intentionally
             # not set; configure the bootstrap admin and durable key store.
             - name: LONGBOW_SECRETS_PROVIDER
@@ -499,6 +566,11 @@ spec:
             - name: rbac-storage
               mountPath: {{ .Values.rbac.secretsPath | default .Values.persistence.rbac.path }}
             {{- end }}
+            {{- if and .Values.tls.enabled .Values.tls.existingSecret }}
+            - name: tls-certs
+              mountPath: /etc/longbow/tls
+              readOnly: true
+            {{- end }}
       volumes:
         {{- if .Values.persistence.wal.enabled }}
         - name: wal-storage
@@ -514,6 +586,11 @@ spec:
         - name: rbac-storage
           persistentVolumeClaim:
             claimName: {{ include "longbow.fullname" . }}-rbac
+        {{- end }}
+        {{- if and .Values.tls.enabled .Values.tls.existingSecret }}
+        - name: tls-certs
+          secret:
+            secretName: {{ .Values.tls.existingSecret }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

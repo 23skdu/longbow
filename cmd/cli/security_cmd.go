@@ -209,6 +209,10 @@ func runOIDCAddProvider(ctx context.Context, args []string) {
 	adminClaim := fs.String("admin-claim", "role", "JWT claim checked for admin elevation")
 	adminValue := fs.String("admin-value", "admin", "Claim value granting admin role")
 	trustARN := fs.String("trust-arn", "", "Optional AWS role ARN or Google service account principal")
+	awsAccountID := fs.String("aws-account-id", "", "Optional 12-digit AWS account ID constraint")
+	stsEndpoint := fs.String("sts-endpoint", "", "Optional explicit AWS STS endpoint override")
+	roleMappingsJSON := fs.String("role-mappings", "", "Optional JSON array of security.IAMRoleMapping objects")
+	strictRoleMapping := fs.Bool("strict-role-mapping", false, "Reject principals not matching role-mappings instead of falling back to reader")
 	uri := fs.String("uri", "grpc://127.0.0.1:3000", "Server URI")
 	apiKey := fs.String("api-key", os.Getenv("LONGBOW_API_KEY"), "Admin API key")
 	_ = fs.Parse(args)
@@ -241,6 +245,14 @@ func runOIDCAddProvider(ctx context.Context, args []string) {
 	oidcCfg.AdminClaim = *adminClaim
 	oidcCfg.AdminValue = *adminValue
 	oidcCfg.TrustPolicyARN = *trustARN
+	oidcCfg.AWSAccountID = *awsAccountID
+	oidcCfg.STSEndpoint = *stsEndpoint
+	oidcCfg.StrictRoleMapping = *strictRoleMapping
+	if *roleMappingsJSON != "" {
+		if err := json.Unmarshal([]byte(*roleMappingsJSON), &oidcCfg.RoleMappings); err != nil {
+			log.Fatalf("Invalid -role-mappings JSON: %v", err)
+		}
+	}
 	body, _ := json.Marshal(oidcCfg)
 	executeCLIAction(sc.WithAuthContext(ctx), sc, "AddOIDCProvider", body)
 }

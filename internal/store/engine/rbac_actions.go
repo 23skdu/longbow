@@ -555,7 +555,7 @@ type compositeAccessValidator struct {
 
 // AuthorizeToken runs the authorize token operation.
 func (c *compositeAccessValidator) AuthorizeToken(ctx context.Context, rawToken, permission, namespace, dataset string) (*security.TenantContext, error) {
-	if strings.Count(rawToken, ".") == 2 && c.oidc != nil {
+	if (strings.Count(rawToken, ".") == 2 || strings.HasPrefix(rawToken, security.AWSSTSTokenPrefix)) && c.oidc != nil {
 		return c.oidc.AuthorizeToken(ctx, rawToken, permission, namespace, dataset)
 	}
 	return c.rbac.AuthorizeToken(ctx, rawToken, permission, namespace, dataset)

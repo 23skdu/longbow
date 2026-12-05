@@ -223,7 +223,15 @@ graph was left partly disconnected; see `docs/development/roadmap.md` §9.2.
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `oidc.enabled` | Enable AWS/Google OIDC federation | `false` |
-| `oidc.issuers` | List of trusted `OIDCIssuerConfig` objects | `[]` |
+| `oidc.issuers` | List of trusted `OIDCIssuerConfig` objects (supports AWS `role_mappings` & `trust_policy_arn`) | `[]` |
+| `tls.enabled` | Enable server/client TLS and hybrid PQ TLS 1.3 | `false` |
+| `tls.existingSecret` | Kubernetes Secret mounted at `/etc/longbow/tls` | `""` |
+| `tls.pqcStrict` | Require TLS 1.3 + hybrid ML-KEM key exchange | `false` |
+| `encryption.enabled` | Enable at-rest WAL/snapshot/vector/secret encryption | `false` |
+| `encryption.provider` | KMS provider (`local`, `env`, `vault`, `mlkem768`, `mlkem1024`, `hpke-mlkem768-x25519`, `hpke-mlkem1024-p384`) | `local` |
+| `s3.useIAMRole` | Use IRSA / EKS Pod Identity without static AWS keys | `false` |
+| `s3.encryptionMode` | S3 backup encryption mode (`sse-kms`, `sse-s3`, `client`) | `""` |
+| `s3.assumeRoleArn` | Optional STS `AssumeRole` ARN for cross-account backups | `""` |
 | `rbac.bootstrapKey` | Bootstrap admin API key (prefer `rbac.existingSecret`) | `""` |
 | `rbac.existingSecret` | Kubernetes Secret containing the bootstrap admin key | `""` |
 | `rbac.existingSecretKey` | Key in `rbac.existingSecret` holding the bootstrap admin key | `bootstrap-api-key` |

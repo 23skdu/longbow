@@ -59,6 +59,18 @@ func TestEncryptionConfigValidate(t *testing.T) {
 		require.NoError(t, cfg.Validate())
 	})
 
+	t.Run("mlkem and hpke validation", func(t *testing.T) {
+		for _, prov := range []string{"mlkem768", "mlkem1024", "hpke-mlkem768-x25519", "hpke-mlkem1024-p384"} {
+			cfg := EncryptionConfig{Enabled: true, Provider: prov, MasterKey: encryptionTestKeyHex()}
+			require.NoError(t, cfg.Validate())
+			ce, err := NewCipherEngineFromConfig(context.Background(), cfg)
+			require.NoError(t, err)
+			require.True(t, ce.UseLBE2())
+			require.Equal(t, "LBE2", ce.EnvelopeVersion())
+			ce.Close()
+		}
+	})
+
 	t.Run("local with key", func(t *testing.T) {
 		cfg := EncryptionConfig{Enabled: true, Provider: "local", MasterKey: encryptionTestKeyHex()}
 		require.NoError(t, cfg.Validate())

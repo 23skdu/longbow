@@ -46,10 +46,13 @@ type BackupMetadata struct {
 	Destination  string
 
 	// Encryption-at-rest attestation for remote backups.
-	EncryptionMode string `json:"encryption_mode,omitempty"`
-	KeyID          string `json:"key_id,omitempty"`
-	AADVersion     int    `json:"aad_version,omitempty"`
-	ObjectVersion  string `json:"object_version,omitempty"`
+	EncryptionMode  string `json:"encryption_mode,omitempty"`
+	KeyID           string `json:"key_id,omitempty"`
+	AADVersion      int    `json:"aad_version,omitempty"`
+	ObjectVersion   string `json:"object_version,omitempty"`
+	EnvelopeVersion string `json:"envelope_version,omitempty"`
+	KEMID           string `json:"kem_id,omitempty"`
+	KDFID           string `json:"kdf_id,omitempty"`
 }
 
 // IncrementalBackup represents a backup containing only changes since a parent backup.

@@ -39,11 +39,14 @@ type SnapshotManifest struct {
 	Metric        string            `json:"metric"`
 	FileChecksums map[string]string `json:"file_checksums"`
 
-	// Encryption-at-rest attestation for remote objects.
-	EncryptionMode string `json:"encryption_mode,omitempty"`
-	KeyID          string `json:"key_id,omitempty"`
-	AADVersion     int    `json:"aad_version,omitempty"`
-	ObjectVersion  string `json:"object_version,omitempty"`
+	// Encryption-at-rest and PQC crypto-agility attestation for remote objects.
+	EncryptionMode  string `json:"encryption_mode,omitempty"`
+	KeyID           string `json:"key_id,omitempty"`
+	AADVersion      int    `json:"aad_version,omitempty"`
+	ObjectVersion   string `json:"object_version,omitempty"`
+	EnvelopeVersion string `json:"envelope_version,omitempty"`
+	KEMID           string `json:"kem_id,omitempty"`
+	KDFID           string `json:"kdf_id,omitempty"`
 }
 
 // SnapshotDatasetMetadata holds dataset-level state persisted alongside Arrow batches.
@@ -74,10 +77,13 @@ type RestoreVerificationReport struct {
 	WALEntriesApplied int    `json:"wal_entries_applied"`
 	FinalWALSequence  uint64 `json:"final_wal_sequence"`
 
-	EncryptionMode string `json:"encryption_mode,omitempty"`
-	KeyID          string `json:"key_id,omitempty"`
-	AADVersion     int    `json:"aad_version,omitempty"`
-	ObjectVersion  string `json:"object_version,omitempty"`
+	EncryptionMode  string `json:"encryption_mode,omitempty"`
+	KeyID           string `json:"key_id,omitempty"`
+	AADVersion      int    `json:"aad_version,omitempty"`
+	ObjectVersion   string `json:"object_version,omitempty"`
+	EnvelopeVersion string `json:"envelope_version,omitempty"`
+	KEMID           string `json:"kem_id,omitempty"`
+	KDFID           string `json:"kdf_id,omitempty"`
 }
 
 var backupSeq atomic.Uint64
@@ -95,10 +101,13 @@ func NewSnapshotBackendForURI(ctx context.Context, dest string) (storage.Snapsho
 
 // SnapshotEncryption describes encryption-at-rest attestation embedded in a snapshot manifest.
 type SnapshotEncryption struct {
-	Mode          string
-	KeyID         string
-	AADVersion    int
-	ObjectVersion string
+	Mode            string
+	KeyID           string
+	AADVersion      int
+	ObjectVersion   string
+	EnvelopeVersion string
+	KEMID           string
+	KDFID           string
 }
 
 // BuildSnapshotArchive serializes dataset records, index metadata, and dataset metadata into a checksummed tar.gz archive.
@@ -205,19 +214,22 @@ func BuildSnapshotArchive(ds *Dataset, backupID string, walSeq uint64, encryptio
 		}
 	}
 	manifest := SnapshotManifest{
-		FormatVersion:  1,
-		BackupID:       backupID,
-		DatasetName:    ds.Name,
-		CreatedAt:      time.Now().UTC(),
-		WALSequence:    walSeq,
-		RowCount:       totalRows,
-		Dimension:      dim,
-		Metric:         metric,
-		FileChecksums:  checksums,
-		EncryptionMode: enc.Mode,
-		KeyID:          enc.KeyID,
-		AADVersion:     enc.AADVersion,
-		ObjectVersion:  enc.ObjectVersion,
+		FormatVersion:   1,
+		BackupID:        backupID,
+		DatasetName:     ds.Name,
+		CreatedAt:       time.Now().UTC(),
+		WALSequence:     walSeq,
+		RowCount:        totalRows,
+		Dimension:       dim,
+		Metric:          metric,
+		FileChecksums:   checksums,
+		EncryptionMode:  enc.Mode,
+		KeyID:           enc.KeyID,
+		AADVersion:      enc.AADVersion,
+		ObjectVersion:   enc.ObjectVersion,
+		EnvelopeVersion: enc.EnvelopeVersion,
+		KEMID:           enc.KEMID,
+		KDFID:           enc.KDFID,
 	}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -364,6 +376,15 @@ func (vs *VectorStore) CreateOnlineBackup(ctx context.Context, datasetName, dest
 		AADVersion:    aadVersion,
 		ObjectVersion: vs.backupManager.config.ObjectVersion,
 	}
+	if ce := storage.DefaultCipherEngine(); ce != nil {
+		suite := ce.Suite()
+		enc.EnvelopeVersion = ce.EnvelopeVersion()
+		enc.KEMID = suite.KEMID
+		enc.KDFID = suite.KDFID
+		if enc.AADVersion < suite.AADVersion {
+			enc.AADVersion = suite.AADVersion
+		}
+	}
 
 	archiveBytes, manifest, err := BuildSnapshotArchive(ds, backupID, walSeq, enc)
 	if err != nil {
@@ -374,20 +395,23 @@ func (vs *VectorStore) CreateOnlineBackup(ctx context.Context, datasetName, dest
 	checksum := hex.EncodeToString(hasher[:])
 
 	meta := BackupMetadata{
-		BackupID:       backupID,
-		DatasetName:    datasetName,
-		Timestamp:      manifest.CreatedAt,
-		SizeBytes:      int64(len(archiveBytes)),
-		Type:           "full",
-		Checksum:       checksum,
-		Version:        manifest.FormatVersion,
-		WALSequence:    walSeq,
-		RowCount:       manifest.RowCount,
-		Destination:    destination,
-		EncryptionMode: manifest.EncryptionMode,
-		KeyID:          manifest.KeyID,
-		AADVersion:     manifest.AADVersion,
-		ObjectVersion:  manifest.ObjectVersion,
+		BackupID:        backupID,
+		DatasetName:     datasetName,
+		Timestamp:       manifest.CreatedAt,
+		SizeBytes:       int64(len(archiveBytes)),
+		Type:            "full",
+		Checksum:        checksum,
+		Version:         manifest.FormatVersion,
+		WALSequence:     walSeq,
+		RowCount:        manifest.RowCount,
+		Destination:     destination,
+		EncryptionMode:  manifest.EncryptionMode,
+		KeyID:           manifest.KeyID,
+		AADVersion:      manifest.AADVersion,
+		ObjectVersion:   manifest.ObjectVersion,
+		EnvelopeVersion: manifest.EnvelopeVersion,
+		KEMID:           manifest.KEMID,
+		KDFID:           manifest.KDFID,
 	}
 
 	vs.backupManager.mu.Lock()
@@ -482,6 +506,9 @@ func (vs *VectorStore) RestoreWithPITR(ctx context.Context, cfg PITRConfig) (Res
 		report.KeyID = manifest.KeyID
 		report.AADVersion = manifest.AADVersion
 		report.ObjectVersion = manifest.ObjectVersion
+		report.EnvelopeVersion = manifest.EnvelopeVersion
+		report.KEMID = manifest.KEMID
+		report.KDFID = manifest.KDFID
 
 		// Validate Arrow IPC stream BEFORE mutating store state (atomic consistency check)
 		arrowData := files["records.arrow"]

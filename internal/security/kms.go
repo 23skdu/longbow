@@ -42,10 +42,14 @@ type KMSConfig struct {
 	TLS          *TLSConfig `json:"tls,omitempty"`
 }
 
-// WrappedDEK holds a wrapped Data Encryption Key along with its wrapping KEK version ID.
+// WrappedDEK holds a wrapped Data Encryption Key along with its wrapping KEK
+// version ID and crypto-agility suite identifiers.
 type WrappedDEK struct {
 	KeyID      string `json:"key_id"`
 	Ciphertext []byte `json:"ciphertext"`
+	KEMID      string `json:"kem_id,omitempty"`
+	KDFID      string `json:"kdf_id,omitempty"`
+	CipherID   string `json:"cipher_id,omitempty"`
 }
 
 // KeyProvider abstracts local keys, environment keys, and external KMS/Vault Transit.
@@ -328,6 +332,26 @@ func NewKeyProviderFromConfig(cfg KMSConfig) (KeyProvider, error) {
 		return NewLocalKeyProviderFromSecret(secret)
 	case "vault":
 		return NewVaultTransitKeyProviderWithTLS(cfg.VaultAddr, cfg.VaultToken, cfg.VaultMount, cfg.VaultKeyName, cfg.TLS)
+	case "mlkem", "mlkem768", "ml-kem-768", "mlkem1024", "ml-kem-1024", "hpke", "pqc",
+		"hpke-mlkem768-x25519", "hpke-mlkem768-p256", "hpke-mlkem1024-p384":
+		alg := cfg.KEMAlgorithm
+		if alg == "" {
+			alg = cfg.Provider
+		}
+		var seed []byte
+		if cfg.MasterKeyHex != "" {
+			if decoded, err := hex.DecodeString(strings.TrimSpace(cfg.MasterKeyHex)); err == nil && len(decoded) >= 32 {
+				seed = decoded
+			} else {
+				seed = []byte(cfg.MasterKeyHex)
+			}
+		} else if cfg.MasterKeyEnv != "" {
+			if secret := os.Getenv(cfg.MasterKeyEnv); secret != "" {
+				seed = []byte(secret)
+			}
+		}
+		defer ZeroizeBytes(seed)
+		return NewMLKEMKeyProviderFromSeed(alg, seed)
 	default:
 		return nil, fmt.Errorf("kms: unsupported provider %q", cfg.Provider)
 	}

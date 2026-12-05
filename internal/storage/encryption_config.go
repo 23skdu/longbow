@@ -71,8 +71,18 @@ func (c EncryptionConfig) Validate() error {
 			return ErrInvalidVaultKMSConfig
 		}
 		return nil
+	case "mlkem", "mlkem768", "ml-kem-768", "mlkem1024", "ml-kem-1024", "hpke", "pqc",
+		"hpke-mlkem768-x25519", "hpke-mlkem768-p256", "hpke-mlkem1024-p384":
+		alg := c.PQCKEMAlgorithm
+		if alg == "" {
+			alg = c.NormalizedProvider()
+		}
+		if _, err := security.NormalizeKEMID(alg); err != nil {
+			return fmt.Errorf("%w: %w", ErrUnsupportedKMSProvider, err)
+		}
+		return nil
 	default:
-		return fmt.Errorf("%w: %q (supported: local, env, vault)", ErrUnsupportedKMSProvider, c.NormalizedProvider())
+		return fmt.Errorf("%w: %q (supported: local, env, vault, mlkem768, mlkem1024, hpke-mlkem768-x25519, hpke-mlkem1024-p384)", ErrUnsupportedKMSProvider, c.NormalizedProvider())
 	}
 }
 
@@ -104,7 +114,20 @@ func NewCipherEngineFromConfig(ctx context.Context, cfg EncryptionConfig) (*Ciph
 	if err != nil {
 		return nil, fmt.Errorf("storage: failed to initialize encryption engine: %w", err)
 	}
+	if cfg.PQCEnabled || isPQCKEMProvider(cfg.NormalizedProvider()) {
+		ce.SetUseLBE2(true)
+	}
 	return ce, nil
+}
+
+func isPQCKEMProvider(provider string) bool {
+	switch provider {
+	case "mlkem", "mlkem768", "ml-kem-768", "mlkem1024", "ml-kem-1024", "hpke", "pqc",
+		"hpke-mlkem768-x25519", "hpke-mlkem768-p256", "hpke-mlkem1024-p384":
+		return true
+	default:
+		return false
+	}
 }
 
 // defaultCipherEngine is used by storage backends created outside the storage

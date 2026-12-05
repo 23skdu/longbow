@@ -40,6 +40,8 @@ type CipherEngine struct {
 	activeDEK  []byte
 	activeWrap security.WrappedDEK
 	dekCache   map[string][]byte // sha256(keyID + wrapped) -> 32-byte DEK
+	useLBE2    bool
+	suite      security.CryptoSuite
 }
 
 // NewCipherEngine creates a CipherEngine and provisions an initial Data Encryption Key.
@@ -47,9 +49,13 @@ func NewCipherEngine(ctx context.Context, kp security.KeyProvider) (*CipherEngin
 	if kp == nil {
 		return nil, errors.New("storage: key provider is required")
 	}
+	suite := security.DescribeKeyProvider(kp)
+	_, isMLKEM := kp.(*security.MLKEMKeyProvider)
 	ce := &CipherEngine{
 		kp:       kp,
 		dekCache: make(map[string][]byte),
+		useLBE2:  isMLKEM,
+		suite:    suite,
 	}
 	if err := ce.RotateDEK(ctx); err != nil {
 		return nil, err
@@ -77,9 +83,13 @@ func (ce *CipherEngine) RotateDEK(ctx context.Context) error {
 // Seal encrypts plaintext with AES-256-GCM and embeds an envelope header binding aad.
 func (ce *CipherEngine) Seal(plaintext, aad []byte) ([]byte, error) {
 	ce.mu.RLock()
+	useV2 := ce.useLBE2
 	dek := ce.activeDEK
 	wrapped := ce.activeWrap
 	ce.mu.RUnlock()
+	if useV2 {
+		return ce.SealLBE2(plaintext, aad)
+	}
 
 	block, err := aes.NewCipher(dek)
 	if err != nil {
@@ -119,6 +129,9 @@ func (ce *CipherEngine) Seal(plaintext, aad []byte) ([]byte, error) {
 
 // Open verifies envelope metadata and decrypts sealed ciphertext with AAD binding.
 func (ce *CipherEngine) Open(ctx context.Context, ciphertext, aad []byte) ([]byte, error) {
+	if len(ciphertext) >= 4 && bytes.Equal(ciphertext[:4], encMagicV2[:]) {
+		return ce.openLBE2(ctx, ciphertext, aad)
+	}
 	if len(ciphertext) < 8 || !bytes.Equal(ciphertext[:4], encMagic[:]) {
 		return nil, errors.New("storage: invalid encrypted payload header")
 	}
@@ -528,6 +541,22 @@ func (s *EncryptedSnapshotBackend) WriteSnapshotAsync(name string, data []byte) 
 
 // WriteSnapshotFile runs the write snapshot file operation.
 func (s *EncryptedSnapshotBackend) WriteSnapshotFile(ctx context.Context, name, ext string, r io.Reader) error {
+	if s.ce.UseLBE2() {
+		pr, pw := io.Pipe()
+		errCh := make(chan error, 1)
+		go func() {
+			err := s.ce.EncryptStream(ctx, pw, r, []byte(name+ext))
+			_ = pw.CloseWithError(err)
+			errCh <- err
+		}()
+		putErr := s.inner.WriteSnapshotFile(ctx, name, ext, pr)
+		_ = pr.CloseWithError(putErr)
+		encErr := <-errCh
+		if putErr != nil {
+			return putErr
+		}
+		return encErr
+	}
 	raw, err := io.ReadAll(r)
 	if err != nil {
 		return err
@@ -545,16 +574,12 @@ func (s *EncryptedSnapshotBackend) ReadSnapshotFile(ctx context.Context, name, e
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rc.Close() }()
-	sealed, err := io.ReadAll(rc)
+	sr, err := s.ce.NewDecryptReader(ctx, rc, []byte(name+ext))
 	if err != nil {
+		_ = rc.Close()
 		return nil, err
 	}
-	plain, err := s.ce.Open(ctx, sealed, []byte(name+ext))
-	if err != nil {
-		return nil, err
-	}
-	return io.NopCloser(bytes.NewReader(plain)), nil
+	return sr, nil
 }
 
 // Bucket runs the bucket operation.

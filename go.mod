@@ -6,7 +6,7 @@ require (
 	cloud.google.com/go/storage v1.71.1
 	github.com/23skdu/emlgo v0.9.0
 	github.com/IBM/sarama v1.62.0
-	github.com/RoaringBitmap/roaring/v2 v2.33.1
+	github.com/RoaringBitmap/roaring/v2 v2.33.2
 	github.com/apache/arrow-adbc/go/adbc v1.13.0
 	github.com/apache/arrow-go/v18 v18.9.0
 	github.com/apache/pulsar-client-go v0.21.0

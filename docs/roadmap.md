@@ -1,5 +1,8 @@
 # Longbow Roadmap
 
+This project is released under the [Unlicense](https://unlicense.org).
+
+
 This is the canonical, forward-looking roadmap. It lists **only remaining work**.
 Completed milestones are not repeated here; their results are recorded in
 [`development/performance.md`](development/performance.md),

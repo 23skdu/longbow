@@ -53,6 +53,22 @@ func (s *VectorStore) DeleteStreamVector(datasetName, rawID string) error {
 	return nil
 }
 
+// TuneDatasetBM25 applies k1/b to the dataset's hot-path BM25 engines
+// (arena + inverted indexes serving hybrid/sparse search). It is the
+// TextHost capability used by the textsearch domain's TuneBM25 action.
+func (s *VectorStore) TuneDatasetBM25(dataset string, k1, b float64) {
+	ds, ok := s.getDataset(dataset)
+	if !ok {
+		return
+	}
+	if ds.BM25ArenaIndex != nil {
+		ds.BM25ArenaIndex.SetBM25Params(k1, b)
+	}
+	if ds.BM25Index != nil {
+		ds.BM25Index.SetBM25Params(k1, b)
+	}
+}
+
 // TextCorpus returns a consistent snapshot of a dataset's text-bearing records.
 // It is the TextHost capability used by the textsearch domain.
 func (s *VectorStore) TextCorpus(dataset string) ([]arrow.RecordBatch, map[int]*types.Bitset, error) {

@@ -11,6 +11,7 @@ import (
 
 	lbtypes "github.com/23skdu/longbow/internal/store/types"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestHaversineDistance runs the test haversine distance operation.
@@ -159,6 +160,36 @@ func TestGeoIndex_SearchBox(t *testing.T) {
 	results, err := idx.SearchBox(context.Background(), box, 10)
 	assert.NoError(t, err)
 	assert.GreaterOrEqual(t, len(results), 1)
+}
+
+// TestGeoIndex_SearchBoxRanksByCentreDistance pins roadmap P1 geo fix:
+// SearchBox previously returned the first k candidates in index order with
+// Distance 0 / Score 1.0. It must rank by distance to the box centre with
+// real distances.
+func TestGeoIndex_SearchBoxRanksByCentreDistance(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping test in short mode")
+	}
+	config := &GeoSearchConfig{
+		DistanceType: GeoDistanceHaversine,
+		EarthRadius:  6371.0,
+	}
+	idx := NewGeoIndex("test_dataset", 128, config)
+
+	// Box centre is (40.5, -74.0). id1 is ~22km away, id2 ~111km.
+	_ = idx.Add(1, []float32{1.0, 2.0}, GeoPoint{Lat: 40.7, Lon: -74.0}, nil)
+	_ = idx.Add(2, []float32{1.1, 2.1}, GeoPoint{Lat: 41.5, Lon: -74.0}, nil)
+	_ = idx.Add(3, []float32{1.2, 2.2}, GeoPoint{Lat: 51.5074, Lon: -0.1278}, nil) // outside box
+
+	box := GeoBoundingBox{MinLat: 39.0, MaxLat: 42.0, MinLon: -75.0, MaxLon: -73.0}
+	results, err := idx.SearchBox(context.Background(), box, 10)
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.Equal(t, uint64(1), uint64(results[0].ID), "nearest-to-centre must rank first")
+	assert.Equal(t, uint64(2), uint64(results[1].ID))
+	assert.Greater(t, results[0].Distance, float32(0), "distance must be real, not the old stub 0")
+	assert.Greater(t, results[1].Distance, results[0].Distance)
+	assert.Less(t, results[0].Score, float32(1.0))
 }
 
 // TestGeoSearchRequest_Validate runs the test geo search request_validate operation.

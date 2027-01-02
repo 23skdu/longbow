@@ -62,6 +62,17 @@ func (s *VectorStore) handleDoGetSearch(req *qry.VectorSearchRequest, windowFunc
 	if req.EfSearch != 0 && (req.EfSearch < 16 || req.EfSearch > 4096) {
 		return status.Errorf(codes.InvalidArgument, "ef_search must be between 16 and 4096, got %d", req.EfSearch)
 	}
+	if req.Offset < 0 {
+		return status.Error(codes.InvalidArgument, "offset must be >= 0")
+	}
+	if req.ScoreThreshold < 0 {
+		return status.Error(codes.InvalidArgument, "score_threshold must be >= 0")
+	}
+	// Fetch enough results for offset pagination; sliced after fusion/global.
+	fetchK := req.K + req.Offset
+	if fetchK < req.K {
+		fetchK = req.K
+	}
 
 	// 2. Determine Search Mode
 	isHybrid := req.TextQuery != "" || (req.Alpha > 0 && req.Alpha < 1.0)
@@ -102,7 +113,30 @@ func (s *VectorStore) handleDoGetSearch(req *qry.VectorSearchRequest, windowFunc
 			if depth <= 0 {
 				depth = 2
 			}
-			searchResults, err = s.SearchHybridWithFilters(stream.Context(), req.Dataset, queryVec, req.TextQuery, req.K, req.Alpha, 60, req.GraphAlpha, depth, req.RawHybrid, req.Filters)
+			// Alpha-unset fix: Go zero-value alpha=0 with BOTH vector and text
+			// supplied used to silently become pure sparse (the vector was
+			// ignored). Pure-sparse callers omit the vector (Python selects
+			// sparse that way), so vector+text+alpha==0 means "unset" here:
+			// pass the -1 sentinel that triggers EstimateAlpha. Explicit
+			// alpha values (including Python hybrid's 0.7 default) pass through.
+			effAlpha := req.Alpha
+			if effAlpha == 0 && len(queryVec) > 0 && req.TextQuery != "" {
+				effAlpha = -1
+			}
+			// Global merge needs the LOCAL stream unfused too: previously the
+			// local fused list (Source=0) landed wholesale in the dense list
+			// while peers contributed raw dense+sparse, biasing global RRF.
+			rawLocal := req.RawHybrid
+			if !rawLocal && !req.LocalOnly && s.Mesh != nil && s.coordinator != nil {
+				selfID := s.Mesh.GetIdentity().ID
+				for i := range s.Mesh.GetMembers() {
+					if s.Mesh.GetMembers()[i].ID != selfID {
+						rawLocal = true
+						break
+					}
+				}
+			}
+			searchResults, err = s.SearchHybridWithFilters(stream.Context(), req.Dataset, queryVec, req.TextQuery, fetchK, effAlpha, 60, req.GraphAlpha, depth, rawLocal, req.Filters)
 		} else {
 			// Standard Vector Search
 			ds, ok := s.getDataset(req.Dataset)
@@ -143,7 +177,7 @@ func (s *VectorStore) handleDoGetSearch(req *qry.VectorSearchRequest, windowFunc
 			// Core Search (No dataset lock held)
 			var searchErr error
 			filterExpr := ParseFilter(req.FilterExpr)
-			searchResults, searchErr = index.SearchVectors(stream.Context(), queryVec, req.K, req.Filters, types.SearchOptions{
+			searchResults, searchErr = index.SearchVectors(stream.Context(), queryVec, fetchK, req.Filters, types.SearchOptions{
 				Ef:             req.EfSearch,
 				IncludeVectors: req.IncludeVectors,
 				VectorFormat:   types.MapStringToVectorDataType(req.VectorFormat),
@@ -202,6 +236,11 @@ func (s *VectorStore) handleDoGetSearch(req *qry.VectorSearchRequest, windowFunc
 				s.logger.Warn().Err(globalErr).Msg("DoGet GlobalSearch partial failure")
 			}
 		}
+
+		// Score threshold + offset pagination (miss path only; the cache
+		// stores the final transformed page, and HashQuery includes both
+		// fields so pages never collide).
+		searchResults = applyScoreThresholdOffset(searchResults, req.ScoreThreshold, req.Offset, req.K)
 
 		if len(searchResults) > 0 {
 			s.queryCache.PutUint64(cacheKey, searchResults)
@@ -651,4 +690,31 @@ func (s *VectorStore) streamSearchResults(results []types.SearchResult, windowFu
 	rec := builder.NewRecordBatch()
 	defer rec.Release()
 	return w.Write(rec)
+}
+
+// applyScoreThresholdOffset applies score_threshold filtering and offset/k
+// pagination to a ranked result set (roadmap P1 features). Threshold compares
+// against SearchResult.Score (1/(1+dist) dense, RRF score hybrid); it runs
+// after fusion/global merge on the cache-miss path only, and HashQuery
+// includes both fields so cached pages are never shared across settings.
+func applyScoreThresholdOffset(results []types.SearchResult, threshold float64, offset, k int) []types.SearchResult {
+	if threshold > 0 {
+		filtered := results[:0]
+		for _, r := range results {
+			if float64(r.Score) >= threshold {
+				filtered = append(filtered, r)
+			}
+		}
+		results = filtered
+	}
+	if offset > 0 {
+		if offset >= len(results) {
+			return []types.SearchResult{}
+		}
+		results = results[offset:]
+	}
+	if k > 0 && len(results) > k {
+		results = results[:k]
+	}
+	return results
 }

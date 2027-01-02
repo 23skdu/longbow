@@ -225,7 +225,7 @@ type FederatedQueryRouter struct {
 	mu           sync.RWMutex // protects configuration fields only
 	registry     *CollectionRegistry
 	searchers    atomic.Pointer[map[string]VectorSearcher]
-	defaultRRF   float64
+	defaultRRF   int
 	defaultLimit int
 }
 
@@ -234,7 +234,7 @@ func NewFederatedQueryRouter() *FederatedQueryRouter {
 	empty := make(map[string]VectorSearcher)
 	router := &FederatedQueryRouter{
 		registry:     NewCollectionRegistry(),
-		defaultRRF:   0.6,
+		defaultRRF:   60,
 		defaultLimit: 100,
 	}
 	router.searchers.Store(&empty)
@@ -295,7 +295,7 @@ func (fqr *FederatedQueryRouter) RegisterRoutingRule(rule *RoutingRule) error {
 
 // Search performs a parallel search across specified collections and merges results using the default RRF k.
 func (fqr *FederatedQueryRouter) Search(ctx context.Context, query []float32, collections []string, k int) ([]lbtypes.SearchResult, error) {
-	return fqr.SearchWithRRFK(ctx, query, collections, k, int(fqr.defaultRRF))
+	return fqr.SearchWithRRFK(ctx, query, collections, k, fqr.defaultRRF)
 }
 
 // SearchWithRRFK performs a parallel search across specified collections and merges results using RRF with rrfK.
@@ -322,7 +322,10 @@ func (fqr *FederatedQueryRouter) SearchWithRRFK(ctx context.Context, query []flo
 				return
 			}
 
-			results, err := searcher.Search(ctx, query, k, SearchOptions{ExactK: true})
+			// Oversample 2k per collection: merging at exactly k starves the
+			// fusion (an item ranked k+1 in its own collection but top-10
+			// fused is unrecoverable).
+			results, err := searcher.Search(ctx, query, k*2, SearchOptions{ExactK: true})
 			resultChan <- partialResult{collection: col, results: results, err: err}
 		}(collection)
 	}
@@ -399,7 +402,13 @@ func (fqr *FederatedQueryRouter) mergeResultsRRF(partials []partialResult, k, rr
 		totalPotential += len(p.results)
 	}
 
-	scoreMap := make(map[lbtypes.VectorID]*scoredResult, totalPotential/2)
+	// Key by (collection, id): local VectorIDs collide across collections,
+	// and the previous bare-id key merged different vectors into one result.
+	type collectionKey struct {
+		collection string
+		id         lbtypes.VectorID
+	}
+	scoreMap := make(map[collectionKey]*scoredResult, totalPotential/2)
 	rrfConstant := float32(rrfK)
 	if rrfConstant <= 0 {
 		rrfConstant = float32(fqr.defaultRRF)
@@ -411,12 +420,16 @@ func (fqr *FederatedQueryRouter) mergeResultsRRF(partials []partialResult, k, rr
 	for _, p := range partials {
 		for i, r := range p.results {
 			rank := i + 1
-			rrfScore := 1.0 / (rrfConstant * float32(rank))
+			// Standard RRF: 1/(k + rank). The previous 1/(k*rank) with an
+			// effective k of 0.6 made rank-1 dominate ~100x harder than the
+			// documented RRF-60.
+			rrfScore := 1.0 / (rrfConstant + float32(rank))
 
-			if existing, ok := scoreMap[r.ID]; ok {
+			key := collectionKey{collection: p.collection, id: r.ID}
+			if existing, ok := scoreMap[key]; ok {
 				existing.score += rrfScore
 			} else {
-				scoreMap[r.ID] = &scoredResult{
+				scoreMap[key] = &scoredResult{
 					id:         r.ID,
 					score:      rrfScore,
 					collection: p.collection,
@@ -461,14 +474,14 @@ func (fqr *FederatedQueryRouter) mergeResultsRRF(partials []partialResult, k, rr
 func (fqr *FederatedQueryRouter) SetRRFFactor(rraf float64) {
 	fqr.mu.Lock()
 	defer fqr.mu.Unlock()
-	fqr.defaultRRF = rraf
+	fqr.defaultRRF = int(rraf)
 }
 
 // GetRRFFactor returns the current Reciprocal Rank Fusion factor.
 func (fqr *FederatedQueryRouter) GetRRFFactor() float64 {
 	fqr.mu.RLock()
 	defer fqr.mu.RUnlock()
-	return fqr.defaultRRF
+	return float64(fqr.defaultRRF)
 }
 
 // GetCollectionCount returns the number of registered collections.

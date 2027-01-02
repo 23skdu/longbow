@@ -18,6 +18,24 @@ type BM25InvertedIndex struct {
 	totalLen   atomic.Int64 // total document length for avgdl
 }
 
+// SetBM25Params updates k1/b for subsequent searches (TuneBM25 path) via
+// the scorer's atomic config, so in-flight searches stay race-free. A nil
+// scorer (after Close) is a no-op. Invalid values are ignored defensively;
+// callers validate first.
+func (idx *BM25InvertedIndex) SetBM25Params(k1, b float64) {
+	if idx == nil || idx.scorer == nil || k1 < 0 || b < 0 || b > 1 {
+		return
+	}
+	cfg := idx.scorer.config.Load()
+	if cfg == nil {
+		return
+	}
+	updated := *cfg
+	updated.K1 = k1
+	updated.B = b
+	idx.scorer.config.Store(&updated)
+}
+
 const bm25BlockSize = 64
 
 // BM25PostingList stores parallel slices for SIMD-accelerated scoring

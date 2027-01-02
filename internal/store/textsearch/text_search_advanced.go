@@ -20,6 +20,10 @@ import (
 // snapshot.
 type TextHost interface {
 	TextCorpus(dataset string) ([]arrow.RecordBatch, map[int]*types.Bitset, error)
+	// TuneDatasetBM25 applies k1/b to the dataset's hot-path BM25 engines
+	// (arena + inverted indexes serving hybrid/sparse search), not just the
+	// advanced-text manager's own scoring.
+	TuneDatasetBM25(dataset string, k1, b float64)
 }
 
 // AdvancedTextSearchManager provides full-text boolean/phrase/fuzzy search, highlighting,
@@ -50,8 +54,13 @@ func (m *AdvancedTextSearchManager) SetBM25Params(dataset string, params BM25Tun
 		return fmt.Errorf("invalid BM25 params: k1=%v b=%v (require k1>=0, 0<=b<=1)", params.K1, params.B)
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.datasetBM25[dataset] = params
+	m.mu.Unlock()
+	// Push to the hot-path engines (hybrid/sparse), which previously kept
+	// construction-time k1/b forever — tuning only affected this manager.
+	if m.store != nil {
+		m.store.TuneDatasetBM25(dataset, params.K1, params.B)
+	}
 	return nil
 }
 

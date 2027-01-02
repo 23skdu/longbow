@@ -4,6 +4,8 @@ import (
 	"container/heap"
 	"context"
 	"fmt"
+	"hash/fnv"
+	"math"
 	"time"
 
 	"github.com/23skdu/longbow/internal/mathutil"
@@ -494,6 +496,77 @@ func offerTemporalCandidate(h *temporalMaxHeap, id uint64, norm float32, k int) 
 		heap.Pop(h)
 		heap.Push(h, temporalScoredResult{id: id, distance: norm})
 	}
+}
+
+// SearchAsOfVector is SearchAsOf with a real query vector: similarity search
+// restricted to records visible as of timestamp (segment-tree bitmap or
+// predicate filtered), instead of enumeration ranked by norm. This is the
+// "similar to X, as of T" query the enumeration form cannot express.
+func (ti *TemporalIndex) SearchAsOfVector(ctx context.Context, timestamp int64, queryVec []float32, k int) ([]lbtypes.SearchResult, error) {
+	return ti.searchTemporalVector(ctx, 0, timestamp, queryVec, k, "asofvec")
+}
+
+// SearchRangeVector is SearchRange with a real query vector (see
+// SearchAsOfVector).
+func (ti *TemporalIndex) SearchRangeVector(ctx context.Context, startTime, endTime int64, queryVec []float32, k int) ([]lbtypes.SearchResult, error) {
+	if startTime > endTime {
+		return []lbtypes.SearchResult{}, nil
+	}
+	return ti.searchTemporalVector(ctx, startTime, endTime, queryVec, k, "rangevec")
+}
+
+func (ti *TemporalIndex) searchTemporalVector(ctx context.Context, startTime, endTime int64, queryVec []float32, k int, kind string) ([]lbtypes.SearchResult, error) {
+	// Same standard-math pin as the enumeration paths (temporal regresses
+	// under EMLGo; see SearchAsOf).
+	restoreStd := mathutil.PushStandard()
+	defer restoreStd()
+
+	if k <= 0 || len(queryVec) == 0 {
+		return []lbtypes.SearchResult{}, nil
+	}
+	vIdx := ti.GetVectorIndex()
+	if vIdx == nil {
+		return []lbtypes.SearchResult{}, nil
+	}
+	if ti.dimension > 0 && len(queryVec) != ti.dimension {
+		return nil, fmt.Errorf("query dimension %d does not match temporal index dimension %d", len(queryVec), ti.dimension)
+	}
+
+	cacheKey := fmt.Sprintf("%s:%d:%d:%d:%x", kind, startTime, endTime, k, hashTemporalQuery(queryVec))
+	if ti.cache != nil {
+		if results, ok := ti.cache.Get(cacheKey); ok {
+			return results, nil
+		}
+	}
+
+	options := lbtypes.SearchOptions{}
+	var results []lbtypes.SearchResult
+	var err error
+	if segmentTree := ti.segmentTree.Load(); segmentTree != nil {
+		bm := segmentTree.QueryRange(startTime, endTime)
+		results, err = vIdx.SearchVectorsWithBitmap(ctx, queryVec, k, bm, options)
+	} else {
+		options.Predicate = &TemporalPredicate{minTs: startTime, maxTs: endTime, shards: &ti.shards}
+		results, err = vIdx.SearchVectors(ctx, queryVec, k, nil, options)
+	}
+	if err == nil && ti.cache != nil {
+		ti.cache.Set(cacheKey, results, 5*time.Minute)
+	}
+	return results, err
+}
+
+func hashTemporalQuery(queryVec []float32) uint64 {
+	h := fnv.New64a()
+	var buf [4]byte
+	for _, v := range queryVec {
+		bits := math.Float32bits(v)
+		buf[0] = byte(bits)
+		buf[1] = byte(bits >> 8)
+		buf[2] = byte(bits >> 16)
+		buf[3] = byte(bits >> 24)
+		_, _ = h.Write(buf[:])
+	}
+	return h.Sum64()
 }
 
 // drainTemporalTopK empties h into ascending (distance, id) order.

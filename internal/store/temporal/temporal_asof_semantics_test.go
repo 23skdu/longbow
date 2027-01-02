@@ -107,11 +107,13 @@ func TestSearchAsOfIsMonotonicInK(t *testing.T) {
 		"a larger k must not return fewer records")
 }
 
-// TestAsOfRequestCarriesNoQueryVector is the property the roadmap caveat rests on: as-of search does not take a
-// query vector, so it cannot be measuring relevance the way every other mode does.
-// The reflection check is the real guard - if TemporalSearchRequest ever grows a
-// vector field, this fails and forces the semantics to be revisited rather than
-// quietly changed underneath the tests that pin the current behaviour.
+// TestAsOfRequestCarriesNoQueryVector originally pinned that as-of search
+// took no query vector (enumeration ranked by norm). Roadmap P1 added an
+// explicit, opt-in Vector field: when unset, as-of remains the enumeration
+// pinned by the tests above; when set, it routes to SearchAsOfVector
+// (similarity within the time window, temporal_vector_test.go). This test
+// now pins the inventory: exactly one vector field (Vector), and a
+// vectorless request remains valid.
 func TestAsOfRequestCarriesNoQueryVector(t *testing.T) {
 	req := &core.TemporalSearchRequest{
 		Dataset:    "ds",
@@ -121,7 +123,7 @@ func TestAsOfRequestCarriesNoQueryVector(t *testing.T) {
 	}
 
 	// A request with no vector must still be valid - that is the documented
-	// contract of this mode.
+	// contract of the enumeration mode.
 	assert.NoError(t, req.Validate())
 
 	rt := reflect.TypeOf(*req)
@@ -132,8 +134,7 @@ func TestAsOfRequestCarriesNoQueryVector(t *testing.T) {
 			vectorFields = append(vectorFields, rt.Field(i).Name)
 		}
 	}
-	assert.Empty(t, vectorFields,
-		"TemporalSearchRequest now carries %v; as-of search ranks by distance to the "+
-			"origin because there is no query vector, so adding one changes what this "+
-			"mode measures and the tests in this file need revisiting", vectorFields)
+	assert.Equal(t, []string{"Vector"}, vectorFields,
+		"TemporalSearchRequest must carry exactly the opt-in Vector field; "+
+			"enumeration semantics (SearchAsOf) stay pinned by the tests above")
 }

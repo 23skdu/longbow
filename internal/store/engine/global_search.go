@@ -187,6 +187,12 @@ func (c *GlobalSearchCoordinator) GlobalSearch(ctx context.Context, localResults
 	// Request Body
 	remoteReq := *req // Copy struct
 	remoteReq.LocalOnly = true
+	// Peers must fetch enough for the caller's offset page (handler slices
+	// after the global merge); fetching only K starves paginated requests.
+	remoteReq.K = req.K + req.Offset
+	if remoteReq.K < req.K {
+		remoteReq.K = req.K
+	}
 	if isHybrid {
 		remoteReq.RawHybrid = true
 	}
@@ -363,9 +369,20 @@ func (c *GlobalSearchCoordinator) GlobalSearch(ctx context.Context, localResults
 		// Record payload size (number of elements fused globally)
 		metrics.GlobalRRFPayloadBytes.Observe(float64(len(allDense) + len(allSparse)))
 
-		// Apply Global Reciprocal Rank Fusion on the complete gathered lists
+		// Apply Global Reciprocal Rank Fusion on the complete gathered lists.
+		// Thread the caller's alpha through (was hardcoded nil -> 0.5 inside
+		// RRF, silently ignoring the user's weighting); alpha==0 means unset
+		// on this path (hybrid requires text or 0<alpha<1, see isHybrid).
 		rrfStart := time.Now()
-		finalResults = ReciprocalRankFusion(req.Dataset, allDense, allSparse, 60, req.K, nil)
+		fetchK := req.K + req.Offset
+		if fetchK < req.K {
+			fetchK = req.K
+		}
+		globalAlpha := req.Alpha
+		if globalAlpha <= 0 {
+			globalAlpha = 0.5
+		}
+		finalResults = ReciprocalRankFusion(req.Dataset, allDense, allSparse, 60, fetchK, globalAlpha)
 		metrics.GlobalRRFLatencySeconds.Observe(time.Since(rrfStart).Seconds())
 	} else {
 		// 3. Launch Merger for standard sorted streams

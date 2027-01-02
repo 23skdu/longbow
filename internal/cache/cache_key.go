@@ -57,6 +57,18 @@ func HashQuery(req *qry.VectorSearchRequest) uint64 {
 		_, _ = h.Write([]byte{0})
 	}
 
+	// EfSearch, RawHybrid, Offset, ScoreThreshold all change the result set
+	// (previously unhashed: two requests differing only here collided in the
+	// query cache and returned each other's results).
+	_ = binary.Write(h, binary.LittleEndian, int64(req.EfSearch))
+	_ = binary.Write(h, binary.LittleEndian, int64(req.Offset))
+	_ = binary.Write(h, binary.LittleEndian, math.Float64bits(req.ScoreThreshold))
+	if req.RawHybrid {
+		_, _ = h.Write([]byte{1})
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
+
 	return h.Sum64()
 }
 

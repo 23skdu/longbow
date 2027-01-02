@@ -529,13 +529,34 @@ func (gi *GeoIndex) SearchBox(ctx context.Context, box GeoBoundingBox, k int) ([
 	}()
 	candidates := candidatesSlice
 
-	searchResults := make([]lbtypes.SearchResult, 0, min(k, len(candidates)))
-	for i := 0; i < min(k, len(candidates)); i++ {
-		c := candidates[i]
+	// Rank by distance to the box centre with real distances/scores. The
+	// previous implementation returned the first k candidates in index order
+	// with Distance 0 / Score 1.0 — an arbitrary subset, not the nearest-centre
+	// results callers expect from a k-limited box search.
+	center := GeoPoint{
+		Lat: (box.MinLat + box.MaxLat) / 2,
+		Lon: (box.MinLon + box.MaxLon) / 2,
+	}
+	type boxHit struct {
+		id   uint64
+		dist float64
+	}
+	hits := make([]boxHit, len(candidates))
+	for i, c := range candidates {
+		hits[i] = boxHit{id: c.ID, dist: HaversineDistance(center, c.GeoPoint, gi.config.EarthRadius)}
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].dist < hits[j].dist })
+
+	limit := min(k, len(hits))
+	if limit < 0 {
+		limit = 0
+	}
+	searchResults := make([]lbtypes.SearchResult, 0, limit)
+	for i := 0; i < limit; i++ {
 		searchResults = append(searchResults, lbtypes.SearchResult{
-			ID:       lbtypes.VectorID(c.ID), // #nosec G115
-			Distance: 0,
-			Score:    1.0,
+			ID:       lbtypes.VectorID(hits[i].id), // #nosec G115
+			Distance: float32(hits[i].dist),
+			Score:    float32(1.0 / (1.0 + hits[i].dist)),
 		})
 	}
 
@@ -556,6 +577,20 @@ func (gi *GeoIndex) PrecomputeGeoCandidateBitmap(center GeoPoint, radiusKm float
 
 // HybridSearch combines vector similarity and geographic proximity.
 func (gi *GeoIndex) HybridSearch(ctx context.Context, queryVector []float32, center GeoPoint, radiusKm float64, k int) ([]lbtypes.SearchResult, error) {
+	return gi.HybridSearchWithAlpha(ctx, queryVector, center, radiusKm, k, 0.5)
+}
+
+// HybridSearchWithAlpha is HybridSearch with an explicit geo-weight alpha in
+// [0,1] (score = alpha*geoScore + (1-alpha)*vectorScore; out-of-range clamps).
+// The vector index is oversampled 4k before blending so geo reweighting can
+// promote candidates the pure-vector top-k would have cut.
+func (gi *GeoIndex) HybridSearchWithAlpha(ctx context.Context, queryVector []float32, center GeoPoint, radiusKm float64, k int, geoAlpha float64) ([]lbtypes.SearchResult, error) {
+	if geoAlpha < 0 {
+		geoAlpha = 0
+	}
+	if geoAlpha > 1 {
+		geoAlpha = 1
+	}
 	start := time.Now()
 	defer func() {
 		metrics.GeoSearchOpsTotal.WithLabelValues(gi.datasetName, "hybrid").Inc()
@@ -573,24 +608,33 @@ func (gi *GeoIndex) HybridSearch(ctx context.Context, queryVector []float32, cen
 		}
 		// Query HNSW with bitmap pre-filter (shortcut: avoids per-node
 		// HaversineDistance and sync.Map lookups during HNSW traversal).
+		// Oversample 4k before blending (was exactly k: geo reweighting could
+		// only reorder the pure-vector top-k, never promote beyond it).
 		options := lbtypes.SearchOptions{
 			Predicate: pred,
 		}
-		results, err := vIdx.SearchVectorsWithBitmap(ctx, queryVector, k, allowed, options)
+		fetchK := k * 4
+		if card := allowed.GetCardinality(); card > 0 && fetchK > int(card) {
+			fetchK = int(card) // #nosec G115 -- card bounded by vector count
+		}
+		results, err := vIdx.SearchVectorsWithBitmap(ctx, queryVector, fetchK, allowed, options)
 		if err == nil {
-			// Compute hybrid score: 0.5 * geoScore + 0.5 * vectorScore
+			// Compute hybrid score: alpha * geoScore + (1-alpha) * vectorScore
 			for i, r := range results {
 				val, ok := gi.vectors.Load(uint64(r.ID))
 				if ok {
 					geoVec := val.(*GeoIndexedVector)
 					geoDist := HaversineDistance(center, geoVec.GeoPoint, gi.config.EarthRadius)
 					geoScore := 1.0 / (1.0 + geoDist)
-					results[i].Score = float32(0.5*geoScore + 0.5*float64(r.Score))
+					results[i].Score = float32(geoAlpha*geoScore + (1-geoAlpha)*float64(r.Score))
 				}
 			}
 			sort.Slice(results, func(i, j int) bool {
 				return results[i].Score > results[j].Score
 			})
+			if len(results) > k {
+				results = results[:k]
+			}
 			return results, nil
 		}
 	}
@@ -711,12 +755,12 @@ func (gi *GeoIndex) HybridSearch(ctx context.Context, queryVector []float32, cen
 				vectorDist := VectorDistance(queryVector, c.Vector)
 				if vectorDist >= 0 {
 					vectorScore := 1.0 / (1.0 + vectorDist)
-					combinedScore = 0.5*geoScore + 0.5*vectorScore
+					combinedScore = geoAlpha*geoScore + (1-geoAlpha)*vectorScore
 				} else {
-					combinedScore = 0.5 * geoScore
+					combinedScore = geoAlpha * geoScore
 				}
 			} else {
-				combinedScore = 0.5 * geoScore
+				combinedScore = geoAlpha * geoScore
 			}
 
 			results[i] = scoredResult{

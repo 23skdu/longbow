@@ -49,7 +49,11 @@ func (s *VectorStore) GeoSearch(ctx context.Context, req *types.GeoSearchRequest
 		}
 		results, err = geoIndex.SearchBox(ctx, *req.Box, req.K)
 	case "hybrid":
-		results, err = geoIndex.HybridSearch(ctx, req.QueryVector, req.Center, req.RadiusKm, req.K)
+		geoAlpha := req.Alpha
+		if geoAlpha <= 0 {
+			geoAlpha = 0.5
+		}
+		results, err = geoIndex.HybridSearchWithAlpha(ctx, req.QueryVector, req.Center, req.RadiusKm, req.K, geoAlpha)
 	default:
 		return nil, status.Errorf(codes.InvalidArgument, "invalid search_type: %s", req.SearchType)
 	}
@@ -138,12 +142,26 @@ func (s *VectorStore) TemporalSearch(ctx context.Context, req *types.TemporalSea
 
 	switch req.SearchType {
 	case "as_of":
-		results, err = ds.TemporalIndex.SearchAsOf(ctx, req.Timestamp, req.K)
+		if len(req.Vector) > 0 {
+			results, err = ds.TemporalIndex.SearchAsOfVector(ctx, req.Timestamp, req.Vector, req.K)
+		} else {
+			results, err = ds.TemporalIndex.SearchAsOf(ctx, req.Timestamp, req.K)
+		}
 	case "range":
-		results, err = ds.TemporalIndex.SearchRange(ctx, req.StartTime, req.EndTime, req.K)
+		if len(req.Vector) > 0 {
+			results, err = ds.TemporalIndex.SearchRangeVector(ctx, req.StartTime, req.EndTime, req.Vector, req.K)
+		} else {
+			results, err = ds.TemporalIndex.SearchRange(ctx, req.StartTime, req.EndTime, req.K)
+		}
 	case "sliding_window":
+		if len(req.Vector) > 0 {
+			return nil, status.Error(codes.InvalidArgument, "vector not supported for sliding_window temporal search (use as_of or range)")
+		}
 		results, err = ds.TemporalIndex.SearchSlidingWindow(ctx, req.WindowSize, req.K)
 	case "sliding_window_time":
+		if len(req.Vector) > 0 {
+			return nil, status.Error(codes.InvalidArgument, "vector not supported for sliding_window_time temporal search (use as_of or range)")
+		}
 		results, err = ds.TemporalIndex.SearchSlidingWindowByTime(ctx, req.Duration, req.K)
 	default:
 		return nil, status.Errorf(codes.InvalidArgument, "invalid temporal search_type: %s", req.SearchType)

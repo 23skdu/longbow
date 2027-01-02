@@ -94,6 +94,7 @@ type GeoSearchRequest struct {
 	Filters     []Filter        `json:"filters,omitempty"`
 	SearchType  string          `json:"search_type"` // "radius", "box", "hybrid"
 	QueryVector []float32       `json:"query_vector,omitempty"`
+	Alpha       float64         `json:"alpha,omitempty"` // hybrid geo weight in [0,1]; 0 = unset (default 0.5)
 }
 
 // VectorSearchRequest defines the request format for VectorSearch action
@@ -117,7 +118,9 @@ type VectorSearchRequest struct {
 	EfSearch           int                    `json:"ef_search,omitempty"`
 	EnableLearnedIndex bool                   `json:"enable_learned_index,omitempty"`
 	WindowFunctions    []WindowFunction       `json:"window_functions,omitempty"`
-	RawHybrid          bool                   `json:"raw_hybrid,omitempty"` // If true, returns un-fused dense and sparse results
+	RawHybrid          bool                   `json:"raw_hybrid,omitempty"`      // If true, returns un-fused dense and sparse results
+	ScoreThreshold     float64                `json:"score_threshold,omitempty"` // If >0, drop results with Score below this (applied after fusion/global merge)
+	Offset             int                    `json:"offset,omitempty"`          // Pagination offset into the ranked result set (0 = first page)
 }
 
 // VectorSearchByIDRequest defines the request format for searching by User ID
@@ -204,6 +207,9 @@ type TemporalSearchRequest struct {
 	WindowSize int           `json:"window_size,omitempty"`
 	Duration   time.Duration `json:"duration,omitempty"`
 	Filters    []Filter      `json:"filters,omitempty"`
+	// Vector, when set on as_of/range, switches from enumeration (ranked by
+	// norm) to true similarity search restricted to the time window.
+	Vector []float32 `json:"vector,omitempty"`
 }
 
 // TemporalAggregationRequest defines analytical temporal query

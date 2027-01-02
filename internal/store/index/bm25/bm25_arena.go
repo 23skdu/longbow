@@ -112,6 +112,20 @@ func NewBM25ArenaIndexWithStore(arena *memory.SlabArena, initialCapacity int, st
 	}
 }
 
+// SetBM25Params updates k1/b for subsequent searches (TuneBM25 path).
+// Previously the arena kept construction-time k1=1.2/b=0.75 forever and
+// tuning only reached the advanced-text engine. Invalid values (k1<0,
+// b outside [0,1]) are ignored defensively; callers validate first.
+func (idx *BM25ArenaIndex) SetBM25Params(k1, b float64) {
+	if k1 < 0 || b < 0 || b > 1 {
+		return
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	idx.k1 = k1
+	idx.b = b
+}
+
 // BM25ArenaDocument is a pre-tokenised document ready for bulk insertion.
 type BM25ArenaDocument struct {
 	ID     uint32

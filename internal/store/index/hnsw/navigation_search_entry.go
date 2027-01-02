@@ -7,27 +7,9 @@ import (
 
 	"github.com/RoaringBitmap/roaring/v2"
 
-	"github.com/23skdu/longbow/internal/mathutil"
 	"github.com/23skdu/longbow/internal/query"
 	"github.com/23skdu/longbow/internal/store/types"
-	"github.com/23skdu/longbow/internal/tensor"
 )
-
-// applyIndexDispatch pins the math backend for one search using ResolveBackend
-// rules (dtype + node count). Returns a restore func. Skipped while a
-// PushStandard scope is active (temporal search, roadmap.md §2).
-func applyIndexDispatch(typeName string, nodeCount int) (restore func()) {
-	if mathutil.IsForceStandard() {
-		return func() {}
-	}
-	want := tensor.ResolveBackend(typeName, nodeCount)
-	prev := mathutil.GetBackend()
-	if want == prev {
-		return func() {}
-	}
-	mathutil.SetBackend(want)
-	return func() { mathutil.SetBackend(prev) }
-}
 
 // SearchVectors runs the search vectors operation.
 func (h *ArrowHNSW) SearchVectors(ctx context.Context, queryVec any, k int, filters []query.Filter, options any) ([]types.SearchResult, error) {

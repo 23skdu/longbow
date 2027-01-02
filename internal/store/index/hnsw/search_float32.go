@@ -29,11 +29,6 @@ func (h *ArrowHNSW) searchLayerFloat32(goCtx context.Context, computer *float32T
 		entryPoint = h.multiCentroids.SelectBestEntryPoint(entryPoint, computer, allow)
 	}
 
-	maxGen := uint64(math.MaxUint64)
-	if ctx != nil {
-		maxGen = ctx.MaxGeneration
-	}
-
 	start := time.Now()
 	defer func() {
 		if ctx != nil {
@@ -41,8 +36,6 @@ func (h *ArrowHNSW) searchLayerFloat32(goCtx context.Context, computer *float32T
 		}
 	}()
 
-	// Cache atomics for hot loop
-	cachedMMax := h.mMax.Load()
 	if computer.sctx == nil && ctx != nil {
 		computer.sctx = ctx
 	}
@@ -142,42 +135,12 @@ func (h *ArrowHNSW) searchLayerFloat32(goCtx context.Context, computer *float32T
 
 		neighbors := h.GetNeighborsCombinedManual(data, layer, curr.ID, ctx.neighborBatch, ctx.MaxGeneration)
 
-		prefetchLimit := cachedMMax
-		if prefetchLimit > 64 {
-			prefetchLimit = 64
-		}
-		if prefetchLimit < 16 {
-			prefetchLimit = 16
-		}
-
-		for i := 0; i < len(neighbors) && i < int(prefetchLimit); i++ {
-			nID := neighbors[i]
-			if !ctx.AllowUncommitted && int64(nID) >= maxCommitted {
-				continue
-			}
-			cID := int(nID) / types.ChunkSize
-			chunk := ctx.GetChunkF32(data, cID, maxGen)
-			if chunk != nil {
-				// Touch data to warm cache — Prefetch is called by computer
-				_ = chunk
-			}
-		}
-
-		// Prefetch neighbor vectors aggressively to hide memory latency (prefetching 2 and 4 steps ahead)
-		for i := range neighbors {
-			if i+2 < len(neighbors) {
-				nextN := neighbors[i+2]
-				if int64(nextN) < maxCommitted {
-					computer.Prefetch(nextN)
-				}
-			}
-			if i+4 < len(neighbors) {
-				nextN4 := neighbors[i+4]
-				if int64(nextN4) < maxCommitted {
-					computer.Prefetch(nextN4)
-				}
-			}
-		}
+		// No prefetch here: the previous touch loop resolved every neighbour's
+		// chunk and discarded it, and the i+2/i+4 double-prefetch ran before
+		// visited-filtering (mostly warming already-visited vectors) — while
+		// each Prefetch re-resolves the slab (the GetWithGeneration hotspot).
+		// Prefetching now happens once per branch below, over the unvisited
+		// batch only (first tile + next-tile inside the compute loops).
 
 		if ctx.predicate != nil {
 			batch := ctx.visited.FilterAndMarkUnvisited(neighbors, maxCommitted, ctx.AllowUncommitted, ctx.neighborBatch[:0])
@@ -192,6 +155,13 @@ func (h *ArrowHNSW) searchLayerFloat32(goCtx context.Context, computer *float32T
 					}
 				}
 				h.hotpath.NodesSkippedCounter(h.name).AddInt(int64(rejected))
+
+				// Prefetch the first tile (next-tile prefetch runs in the loop).
+				for _, nextN := range batch[:min(traversalBlockSize, len(batch))] {
+					if int64(nextN) < maxCommitted {
+						computer.Prefetch(nextN)
+					}
+				}
 
 				// Cache-blocked candidate evaluation in 64-vector chunks
 				for chunkStart := 0; chunkStart < len(batch); chunkStart += traversalBlockSize {
@@ -251,6 +221,13 @@ func (h *ArrowHNSW) searchLayerFloat32(goCtx context.Context, computer *float32T
 			batch := ctx.visited.FilterAndMarkUnvisited(neighbors, maxCommitted, ctx.AllowUncommitted, ctx.neighborBatch[:0])
 
 			if len(batch) > 0 {
+				// Prefetch the first tile (next-tile prefetch runs in the loop).
+				for _, nextN := range batch[:min(traversalBlockSize, len(batch))] {
+					if int64(nextN) < maxCommitted {
+						computer.Prefetch(nextN)
+					}
+				}
+
 				// Cache-blocked candidate evaluation in 64-vector chunks
 				for chunkStart := 0; chunkStart < len(batch); chunkStart += traversalBlockSize {
 					chunkEnd := chunkStart + traversalBlockSize
@@ -282,6 +259,25 @@ func (h *ArrowHNSW) searchLayerFloat32(goCtx context.Context, computer *float32T
 						for i, n := range block {
 							d := dists[i]
 							cand := types.Candidate{ID: n, Dist: d}
+
+							// Bound the frontier heap (plain dense search only):
+							// a candidate worse than the worst kept result can
+							// never enter the result set (InsertOrReplace would
+							// reject it) and the loop breaks as soon as it is
+							// popped — pushing it only grows the heap to every
+							// visited node. With a bitmap/predicate the frontier
+							// must stay open (admitted nodes may sit behind
+							// rejected ones), so this skip applies only when
+							// no filter mask is present.
+							if fm == nil && ctx.resultSet.Len() >= ef && len(ctx.resultSet) > 0 {
+								threshold := ctx.resultSet[0].Dist
+								if h.config.SQ8Enabled {
+									threshold *= 1.05
+								}
+								if cand.Dist > threshold {
+									continue
+								}
+							}
 
 							minHeap.PushCandidate(cand)
 

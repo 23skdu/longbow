@@ -142,10 +142,14 @@ func (h *ArrowHNSW) SearchVectorsWithBitmap(ctx context.Context, queryVec any, k
 		return nil, nil
 	}
 
-	// Per-dtype auto routing (roadmap.md §2): pin backend
-	// for the duration of this search based on ResolveBackend rules.
-	restoreDispatch := applyIndexDispatch(h.config.DataType.String(), int(meta.NodeCount))
-	defer restoreDispatch()
+	// NOTE: no per-search mathutil.SetBackend flipping here (roadmap P1
+	// hot-path). The previous applyIndexDispatch mutated a process-global
+	// atomic per search, so concurrent mixed-dtype searches flipped each
+	// other's backend mid-flight (implicated in the documented EMLGo CPU
+	// temporal -16..-38% regression) for ~zero inner-loop benefit (EMLGo
+	// float64 distance parity is ±ns at 128-1536d, docs/emlgo.md). The
+	// backend is now whatever the operator configured globally; tensor-op
+	// call sites that need routing use tensor.ResolveBackend explicitly.
 
 	// Automatic GPU dispatch for supported types
 	if h.gpuEnabled && h.gpuIndex != nil && meta.NodeCount >= 1024 {

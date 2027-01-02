@@ -227,11 +227,9 @@ func l2SquaredTQCorrectionGeneric(query, recon []float32, qjlBits []byte, correc
 			idx := i + j
 			val := recon[idx]
 			if idx < maxQJL {
-				if (bits>>uint(j))&1 != 0 {
-					val += correction
-				} else {
-					val -= correction
-				}
+				// Branchless sign (same exactness argument as
+				// tqApplyQJLCorrection): ±correction via multiplication.
+				val += correction * (2*float32((bits>>uint(j))&1) - 1)
 			}
 			diff := query[idx] - val
 			sum += diff * diff
@@ -241,11 +239,7 @@ func l2SquaredTQCorrectionGeneric(query, recon []float32, qjlBits []byte, correc
 	for ; i < n; i++ {
 		val := recon[i]
 		if i < maxQJL {
-			if (qjlBits[i/8]>>(i%8))&1 != 0 {
-				val += correction
-			} else {
-				val -= correction
-			}
+			val += correction * (2*float32((qjlBits[i/8]>>(i%8))&1) - 1)
 		}
 		diff := query[i] - val
 		sum += diff * diff

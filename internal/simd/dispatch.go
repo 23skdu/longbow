@@ -3,11 +3,20 @@ package simd
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/23skdu/longbow/internal/metrics"
 	"github.com/apache/arrow-go/v18/arrow/float16"
 )
+
+// dispatchLatencySampleCounter gates the per-pair latency Observe in
+// DispatchDistance: pruning calls it O(M^2) times per insert, and
+// time.Now()+Observe per pair measured ~3.4% of profiled CPU. 1/1024 sampling
+// keeps the distribution representative at negligible cost.
+var dispatchLatencySampleCounter atomic.Uint64
+
+const dispatchLatencySampleRate = 1024
 
 // ImplementationDispatch holds all SIMD function pointers for a specific implementation,
 // grouped into typed sub-dispatchers while preserving flat field access via struct embedding.
@@ -59,10 +68,12 @@ func DispatchDistance[T any](metric MetricType, a, b []T) (float32, error) {
 		return 0, fmt.Errorf("simd: no kernel found for %s/%s dims=%d", metric, dt, dims)
 	}
 
-	start := time.Now()
-	defer func() {
-		metrics.HNSWSimdDispatchLatency.WithLabelValues(dt.String()).Observe(time.Since(start).Seconds())
-	}()
+	if dispatchLatencySampleCounter.Add(1)%dispatchLatencySampleRate == 0 {
+		start := time.Now()
+		defer func() {
+			metrics.HNSWSimdDispatchLatency.WithLabelValues(dt.String()).Observe(time.Since(start).Seconds())
+		}()
+	}
 
 	switch k := kernel.(type) {
 	case func([]T, []T) (float32, error):

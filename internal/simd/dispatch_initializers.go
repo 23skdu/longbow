@@ -179,10 +179,10 @@ func applyAVX2Auxiliary() {
 // applyNEONAuxiliary sets auxiliary kernels for ARM NEON tier.
 func applyNEONAuxiliary(dispatch *ImplementationDispatch) {
 	prefetchImpl = prefetchGeneric
-	matchInt64Impl = matchInt64Generic
-	matchInt32Impl = matchInt32Generic
-	matchFloat32Impl = matchFloat32Generic
-	matchFloat64Impl = matchFloat64Generic
+	matchInt64Impl = matchInt64Neon
+	matchInt32Impl = matchInt32Neon
+	matchFloat32Impl = matchFloat32Neon
+	matchFloat64Impl = matchFloat64Neon
 	adcDistanceBatchImpl = adcBatchGeneric
 	euclideanDistanceVerticalBatchImpl = dispatch.EuclideanDistanceBatch
 	cosineDistanceBatchImpl = dispatch.CosineDistanceBatch
@@ -310,6 +310,10 @@ func configureTierInitializers(impl string, dispatch *ImplementationDispatch) {
 	case "neon":
 		metrics.SimdDispatchCount.WithLabelValues("neon").Inc()
 		metrics.SimdStaticDispatchType.Set(1)
+		applyNEONAuxiliary(dispatch)
+	case "sve2":
+		metrics.SimdDispatchCount.WithLabelValues("sve2").Inc()
+		metrics.SimdStaticDispatchType.Set(6)
 		applyNEONAuxiliary(dispatch)
 	default:
 		metrics.SimdDispatchCount.WithLabelValues("generic").Inc()

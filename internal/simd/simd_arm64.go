@@ -333,15 +333,24 @@ func cosineInt8NEON(a, b []int8) (float32, error) {
 }
 
 func sumNEON(src []float32) float32 {
-	return sumGeneric(src)
+	if len(src) == 0 {
+		return sumGeneric(src)
+	}
+	return sumNEONKernel(unsafe.Pointer(&src[0]), len(src)) // #nosec G103
 }
 
 func maxNEON(src []float32) float32 {
-	return maxGeneric(src)
+	if len(src) == 0 {
+		return maxGeneric(src)
+	}
+	return maxNEONKernel(unsafe.Pointer(&src[0]), len(src)) // #nosec G103
 }
 
 func minNEON(src []float32) float32 {
-	return minGeneric(src)
+	if len(src) == 0 {
+		return minGeneric(src)
+	}
+	return minNEONKernel(unsafe.Pointer(&src[0]), len(src)) // #nosec G103
 }
 
 func argMaxNEON(src []float32) int {

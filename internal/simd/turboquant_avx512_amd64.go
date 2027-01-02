@@ -23,7 +23,7 @@ func UnpackTQ8AVX512(src []byte, dst []float32, scale, bias float32) {
 
 // PackTQ2AVX512 runs the pack tq2 avx512 operation.
 func PackTQ2AVX512(src []float32, dst []byte) {
-	PackTQ2Generic(src, dst)
+	PackTQ2AVX512VBMI(src, dst)
 }
 
 // PackTQ4AVX512 runs the pack tq4 avx512 operation.
@@ -51,11 +51,16 @@ func PackTQ8AVX512(src []float32, dst []byte) {
 }
 
 // UnpackTQ2AVX512VBMI decodes a 2-bit TurboQuant payload.
+//
+// NOTE: unpackTQ2AVX512VBMIKernel is not called here. The AVX2 unpack
+// kernels fail parity against the generic implementation
+// (TestUnpackTQ2_MatchesGeneric), so this wrapper stays on the generic
+// path until the assembly kernels are fixed and parity-tested.
 func UnpackTQ2AVX512VBMI(src []byte, dst []float32, scale, bias float32) {
 	if len(dst) == 0 {
 		return
 	}
-	UnpackTQ2(src, dst, scale, bias)
+	UnpackTQ2Generic(src, dst, scale, bias)
 }
 
 // PackTQ2AVX512VBMI packs via VPMULTISHIFTQB on the same 2-bit midpoint grid

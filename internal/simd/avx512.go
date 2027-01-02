@@ -506,23 +506,15 @@ func cosine16AVX512Wrapper(a, b []float32) (float32, error) {
 // =============================================================================
 
 func adcBatchVNNI(table []float32, flatCodes []byte, m int, results []float32) error {
-	if !features.HasVNNI {
-		return adcBatchAVX512(table, flatCodes, m, results)
-	}
-	// For VNNI, we might need a different table format, but for now we dispatch to the kernel.
-	adcBatchVNNIKernel(uintptr(unsafe.Pointer(&table[0])), uintptr(unsafe.Pointer(&flatCodes[0])), m, uintptr(unsafe.Pointer(&results[0])), len(results)) // #nosec G103
-	return nil
+	// The VNNI ADC assembly kernel is a RET-only stub; route to the AVX-512
+	// Go kernel until a real VPDPBUSD implementation lands.
+	return adcBatchAVX512(table, flatCodes, m, results)
 }
 
 func euclideanPQVNNI(query []byte, centroids []byte, subDim int, k int, results []float32) error {
-	if !features.HasVNNI {
-		return errors.New("simd: VNNI not supported")
-	}
-	qPtr := uintptr(unsafe.Pointer(&query[0]))     // #nosec G103
-	cPtr := uintptr(unsafe.Pointer(&centroids[0])) // #nosec G103
-	rPtr := uintptr(unsafe.Pointer(&results[0]))   // #nosec G103
-	euclideanPQVNNIKernel(qPtr, cPtr, subDim, k, rPtr)
-	return nil
+	// No VNNI PQ kernel exists yet (the assembly symbol is a RET stub);
+	// fail explicitly instead of silently returning untouched results.
+	return errors.New("simd: euclideanPQVNNI not implemented")
 }
 
 func dotInt16AVX512(a, b []int16) (float32, error) {

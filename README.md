@@ -136,11 +136,11 @@ The following dimensions have dimension-specific optimized kernels:
 | Dimension | Block Size | Optimization |
 | --------- | ---------- | ------------ |
 | 128 | N/A | Direct SIMD unroll |
-| 256 | N/A | Direct SIMD unroll |
+| 256 | N/A | Generic loop (no dimension-specific kernel yet) |
 | 384 | N/A | AVX2/NEON specific kernels |
-| 768 | 256 | Blocked SIMD |
-| 1024 | 256 | Blocked SIMD |
-| 1536 | 256 | Blocked SIMD |
+| 768 | 256 | Direct AVX2/AVX-512/NEON kernels |
+| 1024 | 256 | Direct AVX2/AVX-512/NEON kernels |
+| 1536 | 256 | NEON direct kernels; amd64 generic loop (no specialized kernel yet) |
 | 2048 | 512 | Blocked SIMD |
 | 3072 | 512 | Blocked SIMD |
 

@@ -1,7 +1,6 @@
 package simd
 
 import (
-	"github.com/23skdu/longbow/internal/simd/amx"
 	"github.com/apache/arrow-go/v18/arrow/float16"
 )
 
@@ -239,6 +238,9 @@ func layerAVX2(base *ImplementationDispatch) *ImplementationDispatch {
 	d.Softmax = softmaxAVX2
 	d.Exp = expAVX2
 	d.Log = logAVX2
+	// UnpackTQ2/UnpackTQ4 intentionally stay generic: the AVX2 assembly
+	// kernels fail parity (TestUnpackTQ2/TQ4_MatchesGeneric) and must not be
+	// dispatched until fixed.
 	d.UnpackTQ8 = UnpackTQ8AVX2
 	d.PackTQ2 = PackTQ2AVX2
 	d.PackTQ4 = PackTQ4AVX2
@@ -343,12 +345,7 @@ func layerNEON(base *ImplementationDispatch) *ImplementationDispatch {
 	d := *base
 	d.EuclideanDistance = euclideanNEON
 	d.CosineDistance = cosineNEON
-	d.DotProduct = func(a, b []float32) (float32, error) {
-		if len(a) >= 1024 {
-			return amx.DotAMX(a, b)
-		}
-		return dotNEON(a, b)
-	}
+	d.DotProduct = dotNEON
 	d.EuclideanDistanceBatch = euclideanBatchNEON
 	d.L2SquaredDistanceBatch = l2SquaredBatchNEON
 	d.CosineDistanceBatch = cosineBatchNEON
@@ -357,12 +354,7 @@ func layerNEON(base *ImplementationDispatch) *ImplementationDispatch {
 	d.EuclideanDistanceF16 = euclideanF16NEON
 	d.CosineDistanceF16 = cosineF16NEON
 	d.DotProductF16 = dotF16NEON
-	d.L2SquaredDistance = func(a, b []float32) (float32, error) {
-		if len(a) >= 1024 {
-			return amx.L2AMX(a, b)
-		}
-		return l2SquaredNEON(a, b)
-	}
+	d.L2SquaredDistance = l2SquaredNEON
 	d.L2SquaredDistance128 = l2Squared128NEON
 	d.L2SquaredDistance384 = l2Squared384NEON
 	d.L2SquaredDistance768 = l2Squared768NEON

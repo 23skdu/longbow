@@ -192,6 +192,53 @@ func TestParseFilter(t *testing.T) {
 	require.IsType(t, &NotExpr{}, parsedNot)
 }
 
+// TestFilterExpr_NewOps covers $ne/$in/$nin/$exists/$range parity with the
+// flat Filter list (roadmap P1 filtered search). Evaluation flows through
+// the bitmap path (GenerateFilterBitset -> Evaluate), so these must be exact.
+func TestFilterExpr_NewOps(t *testing.T) {
+	meta := buildMockLazyMetadata(t, map[string]interface{}{
+		"status": "active",
+		"age":    int64(30),
+		"score":  float64(9.5),
+	})
+
+	assert.True(t, (&NeExpr{Field: "status", Value: "inactive"}).Evaluate(meta))
+	assert.False(t, (&NeExpr{Field: "status", Value: "active"}).Evaluate(meta))
+	assert.False(t, (&NeExpr{Field: "missing", Value: "x"}).Evaluate(meta))
+	// Numeric type-flexible equality: int64 field vs float64 value.
+	assert.False(t, (&NeExpr{Field: "age", Value: float64(30)}).Evaluate(meta))
+
+	assert.True(t, (&InExpr{Field: "status", Values: []interface{}{"active", "pending"}}).Evaluate(meta))
+	assert.False(t, (&InExpr{Field: "status", Values: []interface{}{"pending", "banned"}}).Evaluate(meta))
+	assert.True(t, (&InExpr{Field: "age", Values: []interface{}{float64(30)}}).Evaluate(meta))
+	assert.False(t, (&InExpr{Field: "missing", Values: []interface{}{"x"}}).Evaluate(meta))
+
+	assert.True(t, (&NinExpr{Field: "status", Values: []interface{}{"pending"}}).Evaluate(meta))
+	assert.False(t, (&NinExpr{Field: "status", Values: []interface{}{"pending", "active"}}).Evaluate(meta))
+	assert.False(t, (&NinExpr{Field: "missing", Values: []interface{}{"x"}}).Evaluate(meta))
+
+	assert.True(t, (&ExistsExpr{Field: "status", Want: true}).Evaluate(meta))
+	assert.False(t, (&ExistsExpr{Field: "status", Want: false}).Evaluate(meta))
+	assert.True(t, (&ExistsExpr{Field: "missing", Want: false}).Evaluate(meta))
+	assert.False(t, (&ExistsExpr{Field: "missing", Want: true}).Evaluate(meta))
+
+	assert.True(t, (&RangeExpr{Field: "age", Min: int64(18), Max: int64(65)}).Evaluate(meta))
+	assert.True(t, (&RangeExpr{Field: "age", Min: int64(30), Max: int64(30)}).Evaluate(meta))
+	assert.False(t, (&RangeExpr{Field: "age", Min: int64(31), Max: int64(65)}).Evaluate(meta))
+	assert.False(t, (&RangeExpr{Field: "score", Min: float64(10), Max: float64(20)}).Evaluate(meta))
+	assert.False(t, (&RangeExpr{Field: "missing", Min: int64(0), Max: int64(1)}).Evaluate(meta))
+
+	// Parse round-trips.
+	assert.IsType(t, &NeExpr{}, ParseFilter(map[string]interface{}{"$ne": map[string]interface{}{"status": "x"}}))
+	assert.IsType(t, &InExpr{}, ParseFilter(map[string]interface{}{"$in": map[string]interface{}{"status": []interface{}{"a"}}}))
+	assert.IsType(t, &NinExpr{}, ParseFilter(map[string]interface{}{"$nin": map[string]interface{}{"status": []interface{}{"a"}}}))
+	assert.IsType(t, &ExistsExpr{}, ParseFilter(map[string]interface{}{"$exists": map[string]interface{}{"status": true}}))
+	assert.IsType(t, &RangeExpr{}, ParseFilter(map[string]interface{}{"$range": map[string]interface{}{"age": []interface{}{float64(18), float64(65)}}}))
+	// Malformed shapes parse to nil, not a half-built expr.
+	assert.Nil(t, ParseFilter(map[string]interface{}{"$in": map[string]interface{}{"status": "active"}}))
+	assert.Nil(t, ParseFilter(map[string]interface{}{"$range": map[string]interface{}{"age": []interface{}{float64(18)}}}))
+}
+
 // TestBQEncoder_Rest runs the test bq encoder_rest operation.
 func TestBQEncoder_Rest(t *testing.T) {
 	encoder := NewBQEncoder(128)

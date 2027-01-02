@@ -14,6 +14,61 @@ import (
 	"github.com/23skdu/longbow/internal/store/types"
 )
 
+// exactBitmapScanThreshold caps the admitted-set size for the exact
+// low-selectivity path in SearchVectorsWithBitmap.
+const exactBitmapScanThreshold = 8192
+
+// exactBitmapScan exact-scans the bitmap-admitted ids (tombstones excluded,
+// predicate applied when set) with batched distance computation and returns
+// the top-k via the normal result processing. handled=false means the caller
+// should fall through to graph traversal (too many admitted ids).
+func (h *ArrowHNSW) exactBitmapScan(ctx context.Context, computer DistanceComputer, queryVec any, k int, filter *roaring.Bitmap, searchCtx *ArrowSearchContext, data *types.GraphData) ([]types.SearchResult, bool, error) {
+	card := filter.GetCardinality()
+	if card == 0 || card > exactBitmapScanThreshold {
+		return nil, false, nil
+	}
+	ids := make([]uint32, 0, card)
+	it := filter.Iterator()
+	for it.HasNext() {
+		id := it.Next()
+		if h.deleted.Contains(id) {
+			continue
+		}
+		if searchCtx.predicate != nil && !searchCtx.predicate.IsMatch(id) {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return []types.SearchResult{}, true, nil
+	}
+	candidates := make([]types.Candidate, 0, len(ids))
+	const batch = 256
+	dists := make([]float32, batch)
+	for start := 0; start < len(ids); start += batch {
+		if err := ctx.Err(); err != nil {
+			return nil, true, err
+		}
+		end := start + batch
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		got, err := computer.ComputeBatch(chunk, dists[:len(chunk)])
+		if err != nil {
+			return nil, true, err
+		}
+		for i, id := range chunk {
+			candidates = append(candidates, types.Candidate{ID: id, Dist: got[i]})
+		}
+	}
+	results := h.ProcessResultsParallel(ctx, queryVec, queryVec, candidates, k, filter)
+	if len(results) == 0 && len(candidates) > 0 {
+		results = h.extractSearchResults(candidates, k, searchCtx)
+	}
+	return results, true, nil
+}
+
 // adaptiveEfFloor is the minimum beam width for searches that did not set an
 // explicit ef: clamp(k * max(8, log2(N)), 128, 512). Larger graphs need
 // deeper beams to hold recall; at N=100k/k=10 this yields 166 (vs the old
@@ -186,7 +241,7 @@ func (h *ArrowHNSW) SearchVectorsWithBitmap(ctx context.Context, queryVec any, k
 			selectivity = 0.0
 		}
 	} else if searchCtx.predicate != nil && totalNodes > 0 {
-		sampleN := int64(64)
+		sampleN := int64(256)
 		if totalNodes < sampleN {
 			sampleN = totalNodes
 		}
@@ -415,6 +470,21 @@ func (h *ArrowHNSW) SearchVectorsWithBitmap(ctx context.Context, queryVec any, k
 	}
 
 search_layer0:
+	// Low-selectivity exact path (roadmap P1 filtered search): when the
+	// bitmap admits few ids, scanning them exactly with batched distance
+	// computation beats graph traversal outright — frontier-open beam recall
+	// collapses as selectivity drops (measured 0.38 @ sel 1/3 for predicates,
+	// worse for rarer bitmaps), while 8k batched distances cost less than a
+	// beam of ef=128 x 40 visited nodes. Predicate (when also set) still applies.
+	// Gated to large graphs at low selectivity: on small indexes the beam
+	// (with selectivity-scaled ef) is already effectively exact, and the
+	// exact path would bypass the traversal hotpath counters.
+	if filter != nil && selectivity > 0 && selectivity < 0.05 && totalNodes > 16384 {
+		if results, handled, err := h.exactBitmapScan(ctx, computer, queryVec, k, filter, searchCtx, data); handled {
+			return results, err
+		}
+	}
+
 	// 2. Search at layer 0 with adaptive retry
 	baseEf := int(h.config.EfSearch)
 	if searchOptions.Ef > 0 {
@@ -464,7 +534,10 @@ search_layer0:
 	// layer-0 graph traversal collects sufficient matching candidates on attempt 0,
 	// avoiding 2-3x latency penalties from iterative retries and short result sets.
 	if selectivity > 0.0 && selectivity < 0.8 {
-		scaledEf := int(math.Ceil(float64(k) / selectivity * 1.25))
+		// 2.0x (was 1.25x): at sel=1/3 the old factor computed 37 < baseEf, i.e.
+		// literally no compensation in the regime where filtered recall
+		// measured 0.38.
+		scaledEf := int(math.Ceil(float64(k) / selectivity * 2.0))
 		if scaledEf > efSearch {
 			efSearch = scaledEf
 		}

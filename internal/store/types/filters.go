@@ -209,6 +209,104 @@ func toFloat64(v interface{}) (float64, bool) {
 	return 0, false
 }
 
+// valuesEqual is type-flexible equality for filter leaves: numeric
+// comparisons go through compareValues (so int64(5) equals float64(5)),
+// everything else uses interface equality. EqExpr historically used raw
+// interface equality, which silently fails across numeric types.
+func valuesEqual(a, b interface{}) bool {
+	switch a.(type) {
+	case int64, float64, int32, float32, int:
+		return compareValues(a, b) == 0
+	}
+	return a == b
+}
+
+// NeExpr represents a not-equal ($ne) leaf.
+type NeExpr struct {
+	Field string
+	Value interface{}
+}
+
+// Evaluate runs the evaluate operation.
+func (e *NeExpr) Evaluate(metadata *LazyMetadata) bool {
+	val, ok := metadata.GetField(e.Field)
+	if !ok {
+		return false
+	}
+	return !valuesEqual(val, e.Value)
+}
+
+// InExpr represents an $in leaf: field value must equal one of Values.
+type InExpr struct {
+	Field  string
+	Values []interface{}
+}
+
+// Evaluate runs the evaluate operation.
+func (e *InExpr) Evaluate(metadata *LazyMetadata) bool {
+	val, ok := metadata.GetField(e.Field)
+	if !ok {
+		return false
+	}
+	for _, candidate := range e.Values {
+		if valuesEqual(val, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+// NinExpr represents a $nin leaf: field value must equal none of Values.
+type NinExpr struct {
+	Field  string
+	Values []interface{}
+}
+
+// Evaluate runs the evaluate operation.
+func (e *NinExpr) Evaluate(metadata *LazyMetadata) bool {
+	val, ok := metadata.GetField(e.Field)
+	if !ok {
+		return false
+	}
+	for _, candidate := range e.Values {
+		if valuesEqual(val, candidate) {
+			return false
+		}
+	}
+	return true
+}
+
+// ExistsExpr represents an $exists leaf: the field must be present (and,
+// when Want is false, absent). Presence is metadata-key presence in
+// LazyMetadata; a present-but-null JSON value still counts as existing.
+type ExistsExpr struct {
+	Field string
+	Want  bool
+}
+
+// Evaluate runs the evaluate operation.
+func (e *ExistsExpr) Evaluate(metadata *LazyMetadata) bool {
+	_, ok := metadata.GetField(e.Field)
+	return ok == e.Want
+}
+
+// RangeExpr represents a $range leaf: Min <= field <= Max (inclusive),
+// numeric comparison via compareValues.
+type RangeExpr struct {
+	Field string
+	Min   interface{}
+	Max   interface{}
+}
+
+// Evaluate runs the evaluate operation.
+func (e *RangeExpr) Evaluate(metadata *LazyMetadata) bool {
+	val, ok := metadata.GetField(e.Field)
+	if !ok {
+		return false
+	}
+	return compareValues(val, e.Min) >= 0 && compareValues(val, e.Max) <= 0
+}
+
 // ContainsExpr represents a contains expr value.
 type ContainsExpr struct {
 	Field string
@@ -326,6 +424,57 @@ func ParseFilter(node map[string]interface{}) FilterExpr {
 				if strVal, ok := fVal.(string); ok {
 					return &ContainsExpr{Field: fKey, Value: strVal}
 				}
+			}
+
+		case "$ne":
+			childMap, ok := val.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for fKey, fVal := range childMap {
+				return &NeExpr{Field: fKey, Value: fVal}
+			}
+
+		case "$in", "$nin":
+			childMap, ok := val.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for fKey, fVal := range childMap {
+				list, ok := fVal.([]interface{})
+				if !ok {
+					continue
+				}
+				if key == "$in" {
+					return &InExpr{Field: fKey, Values: list}
+				}
+				return &NinExpr{Field: fKey, Values: list}
+			}
+
+		case "$exists":
+			childMap, ok := val.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for fKey, fVal := range childMap {
+				want := true
+				if b, ok := fVal.(bool); ok {
+					want = b
+				}
+				return &ExistsExpr{Field: fKey, Want: want}
+			}
+
+		case "$range":
+			childMap, ok := val.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for fKey, fVal := range childMap {
+				list, ok := fVal.([]interface{})
+				if !ok || len(list) != 2 {
+					continue
+				}
+				return &RangeExpr{Field: fKey, Min: list[0], Max: list[1]}
 			}
 		}
 	}

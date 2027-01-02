@@ -164,6 +164,14 @@ func (a *SlabArena) Alloc(size int) (uint64, error) {
 	// This covers float32 vectors up to dim 3072 (12288 bytes)
 	if size <= 16384 {
 		if offset, ok := a.allocFast(size); ok {
+			// Pooled slabs are recycled dirty (see GetSlab), and the fast
+			// bump path never clears — unlike allocCommon(zero=true). Clear
+			// the claimed range so Alloc's zero-initialized guarantee holds;
+			// without this, recycled slabs hand out stale bytes (observed as
+			// node-lock version words born with the lock bit set, hanging
+			// LockNode forever). Ranges are bump-exclusive, so clearing here
+			// races with no other allocation.
+			clear(a.Get(offset, uint32(size))) // #nosec G115
 			return offset, nil
 		}
 	}

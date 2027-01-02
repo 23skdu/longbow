@@ -36,23 +36,37 @@ func NewPIDTuner(targetRecall float64, initialEf int, maxEf int) *PIDTuner {
 // Update adjusts the currentEf based on the observed recall proxy.
 // Since we don't have true recall, we use 'relative stability' or
 // 'candidate set coverage' as a proxy.
+//
+// The correction is proportional to currentEf (delta = output * currentEf,
+// clamped to ±50% per update). The previous form added the raw PID output
+// (~0.5 * error, i.e. fractions of one ef unit per update) directly to
+// currentEf, with a dt-scaled integral that vanished between back-to-back
+// queries and a derivative that exploded as dt→0 — the output was in error
+// units, not ef units, so the tuner effectively never moved and the beam
+// retry always fell back to ef*1.5. Terms are now per-update (not per-second).
 func (t *PIDTuner) Update(observedRecall float64) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	now := time.Now()
-	dt := now.Sub(t.lastUpdate).Seconds()
-	if dt <= 0 {
-		dt = 0.001
-	}
-
 	error := t.targetRecall - observedRecall
-	t.integral += error * dt
-	derivative := (error - t.lastError) / dt
 
-	output := t.kp*error + t.ki*t.integral + t.kd*derivative
+	// Per-update integral with anti-windup clamp.
+	t.integral += error
+	if t.integral > 4 {
+		t.integral = 4
+	} else if t.integral < -4 {
+		t.integral = -4
+	}
+	derivative := error - t.lastError
 
-	t.currentEf += output
+	delta := (t.kp*error + t.ki*t.integral + t.kd*derivative) * t.currentEf
+	// Stability clamp: at most ±50% per update.
+	if maxDelta := 0.5 * t.currentEf; delta > maxDelta {
+		delta = maxDelta
+	} else if delta < -maxDelta {
+		delta = -maxDelta
+	}
+	t.currentEf += delta
 
 	// Constraints
 	if t.currentEf < 10 {
@@ -63,7 +77,7 @@ func (t *PIDTuner) Update(observedRecall float64) int {
 	}
 
 	t.lastError = error
-	t.lastUpdate = now
+	t.lastUpdate = time.Now()
 
 	return int(t.currentEf)
 }

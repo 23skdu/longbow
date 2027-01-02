@@ -43,6 +43,20 @@ func TestPIDTuner_Isolation(t *testing.T) {
 	assert.Equal(t, 2000, ef, "efSearch must not exceed 2000")
 }
 
+// TestPIDTuner_ProportionalResponse pins the unit fix: the correction is
+// proportional to currentEf. The previous form added ~0.5*error (fractions of
+// one ef unit) per update, so sustained under-recall barely moved the tuner
+// (50 -> ~54 after 20 updates at observed recall 0.5). Proportional response
+// must compound substantially.
+func TestPIDTuner_ProportionalResponse(t *testing.T) {
+	tuner := NewPIDTuner(0.95, 50, 2000)
+	for range 20 {
+		tuner.Update(0.50) // sustained error +0.45
+	}
+	assert.GreaterOrEqual(t, tuner.GetCurrentEf(), 150,
+		"sustained under-recall must raise ef materially, not by single digits")
+}
+
 // TestPIDTuner_RecallRetention verifies that PID-tuned efSearch maintains target recall on low-precision types.
 func TestPIDTuner_RecallRetention(t *testing.T) {
 	if testing.Short() {

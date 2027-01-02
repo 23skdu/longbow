@@ -132,7 +132,10 @@ func TestHNSWRecallAt10ProdDefaults(t *testing.T) {
 				truth[qi] = gt
 			}
 
-			for _, ef := range []int{50, 128} {
+			// ef=0 exercises the unset path: PID-tuner seed + adaptive floor
+			// (roadmap P1 ef step). Its recall must be at least the explicit
+			// ef=128 level, since the floor is >= 128 by construction.
+			for _, ef := range []int{50, 128, 0} {
 				hits := 0
 				for qi, q := range queries {
 					res, err := idx.SearchVectors(context.Background(), q, k, nil, types.SearchOptions{Ef: ef})
@@ -153,9 +156,11 @@ func TestHNSWRecallAt10ProdDefaults(t *testing.T) {
 				case n >= 100_000 && ef == 50:
 					floor = 0.44 // measured 0.524
 				case n >= 100_000:
-					floor = 0.70 // measured below at calibration; see test doc
+					floor = 0.70 // ef128 measured 0.796; ef=0 floor is 166 (>= 128)
 				case ef == 50:
 					floor = 0.85 // measured 0.935-0.970 (short)
+				case ef == 0:
+					floor = 0.85 // adaptive floor >= 128; measured 0.995 at ef128 (short)
 				default:
 					floor = 0.90 // measured 0.995 (short)
 				}

@@ -59,6 +59,9 @@ func (s *VectorStore) handleDoGetSearch(req *qry.VectorSearchRequest, windowFunc
 	if req.K < 1 {
 		return status.Error(codes.InvalidArgument, "k must be at least 1")
 	}
+	if req.EfSearch != 0 && (req.EfSearch < 16 || req.EfSearch > 4096) {
+		return status.Errorf(codes.InvalidArgument, "ef_search must be between 16 and 4096, got %d", req.EfSearch)
+	}
 
 	// 2. Determine Search Mode
 	isHybrid := req.TextQuery != "" || (req.Alpha > 0 && req.Alpha < 1.0)
@@ -141,6 +144,7 @@ func (s *VectorStore) handleDoGetSearch(req *qry.VectorSearchRequest, windowFunc
 			var searchErr error
 			filterExpr := ParseFilter(req.FilterExpr)
 			searchResults, searchErr = index.SearchVectors(stream.Context(), queryVec, req.K, req.Filters, types.SearchOptions{
+				Ef:             req.EfSearch,
 				IncludeVectors: req.IncludeVectors,
 				VectorFormat:   types.MapStringToVectorDataType(req.VectorFormat),
 				FilterExpr:     filterExpr,

@@ -14,6 +14,28 @@ import (
 	"github.com/23skdu/longbow/internal/store/types"
 )
 
+// adaptiveEfFloor is the minimum beam width for searches that did not set an
+// explicit ef: clamp(k * max(8, log2(N)), 128, 512). Larger graphs need
+// deeper beams to hold recall; at N=100k/k=10 this yields 166 (vs the old
+// flat config default of 50, which measured Recall@10=0.524 at 100k/128d
+// under production defaults).
+func adaptiveEfFloor(k int, nodeCount int64) int {
+	mult := 8.0
+	if nodeCount > 1 {
+		if l := math.Log2(float64(nodeCount)); l > mult {
+			mult = l
+		}
+	}
+	ef := int(float64(k) * mult)
+	if ef < 128 {
+		ef = 128
+	}
+	if ef > 512 {
+		ef = 512
+	}
+	return ef
+}
+
 // SearchVectorsWithBitmap runs the search vectors with bitmap operation.
 func (h *ArrowHNSW) SearchVectorsWithBitmap(ctx context.Context, queryVec any, k int, filter *roaring.Bitmap, options any) ([]types.SearchResult, error) {
 	if err := ctx.Err(); err != nil {
@@ -397,6 +419,25 @@ search_layer0:
 	baseEf := int(h.config.EfSearch)
 	if searchOptions.Ef > 0 {
 		baseEf = searchOptions.Ef
+	} else {
+		// Unset ef: seed from the PID tuner when it sits above the config
+		// default. The tuner's initial ef encodes the per-type floor (600 for
+		// int8/16/TQ, 300 for int32/uint32/float16 in NewArrowHNSW) that
+		// config.EfSearch=50 undershoots by an order of magnitude; GetCurrentEf
+		// previously had no production callers, so quantized types searched
+		// at ef=50. The tuner then adapts via the short-result retry below.
+		if h.efTuner != nil {
+			if tunerEf := h.efTuner.GetCurrentEf(); tunerEf > baseEf {
+				baseEf = tunerEf
+			}
+		}
+		// Adaptive floor: deeper beams for larger graphs. Measured at
+		// production defaults (100k/128d): ef=50 recall@10 = 0.524 vs
+		// ef=128 = 0.796 vs ef=166 (this floor) higher still. An explicit
+		// per-query ef always wins over the floor.
+		if floor := adaptiveEfFloor(k, meta.NodeCount); floor > baseEf {
+			baseEf = floor
+		}
 	}
 	if h.config.SQ8Enabled && baseEf < 100 {
 		// Provide more search buffer by default for SQ8 to compensate for quantization noise
@@ -486,7 +527,10 @@ search_layer0:
 			recallProxy = 1.0
 		}
 
-		nextEf := h.efTuner.Update(recallProxy)
+		nextEf := 0
+		if h.efTuner != nil {
+			nextEf = h.efTuner.Update(recallProxy)
+		}
 		if nextEf <= efSearch {
 			efSearch = int(float64(efSearch) * 1.5)
 		} else {

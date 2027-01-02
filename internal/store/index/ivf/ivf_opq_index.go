@@ -79,6 +79,9 @@ func NewIVFOPQIndex(dim int, config IVFOPQConfig) (*IVFOPQIndex, error) {
 	if config.OPQIterations <= 0 {
 		config.OPQIterations = 10
 	}
+	if config.Nprobe <= 0 {
+		config.Nprobe = 8 // previously unset (0) probed no clusters and returned nothing
+	}
 
 	opq, err := pq.NewOPQEncoder(dim, config.M, config.K)
 	if err != nil {

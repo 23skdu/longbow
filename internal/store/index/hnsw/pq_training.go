@@ -57,13 +57,16 @@ func (h *ArrowHNSW) TrainPQ(vectors [][]float32) error {
 		if err := h.TrainPQOnGPU(flatVectors, m, k); err == nil {
 			h.gpuTrained.Store(true)
 		} else {
-			// Fallback to CPU training
-			if err := encoder.Train(vectors); err != nil {
+			// Fallback to CPU training. TrainOPQ (not the promoted plain-PQ
+			// Train): the encoder is an OPQEncoder whose Encode rotates by R;
+			// training plain PQ left R = identity, so "OPQ" never rotated and
+			// the ADC table was built from the unrotated query to match.
+			if err := encoder.TrainOPQ(vectors, 10); err != nil {
 				return err
 			}
 		}
 	} else {
-		if err := encoder.Train(vectors); err != nil {
+		if err := encoder.TrainOPQ(vectors, 10); err != nil {
 			return err
 		}
 	}

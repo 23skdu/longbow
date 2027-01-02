@@ -985,7 +985,19 @@ func (d *Dataset) TurboQuantBits() int {
 }
 
 // SetTurboQuantBits sets the turbo quant bits.
+//
+// Bits below 4 are clamped to 4: the standard TurboQuant encoder accepts
+// 1-8 bits, but measured round-trip cosine collapses below 4 bits
+// (1-bit ~0.00-0.06, 2-bit 0.34-0.50, 3-bit 0.72-0.82 vs 4-bit 0.92-0.95;
+// internal/store/index/hnsw/turboquant.go). Accepting 1-3 silently destroys
+// recall; 0 remains "unset" (callers default it). Values above 8 clamp to 8.
 func (d *Dataset) SetTurboQuantBits(bits int) {
+	if bits > 0 && bits < 4 {
+		bits = 4
+	}
+	if bits > 8 {
+		bits = 8
+	}
 	d.dataMu.Lock()
 	defer d.dataMu.Unlock()
 	d.turboQuantBits = bits

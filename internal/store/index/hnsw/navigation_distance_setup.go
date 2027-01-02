@@ -60,7 +60,11 @@ func (h *ArrowHNSW) resolveHNSWComputer(data *types.GraphData, searchCtx *ArrowS
 				case *pq.PQEncoder:
 					table, err = enc.BuildADCTable(q)
 				case *pq.OPQEncoder:
-					table, err = enc.BuildADCTable(q)
+					// Codes live in rotated space (OPQEncoder.Encode applies
+					// R), so the ADC table must be built from the rotated
+					// query — building it from q made every ADC distance
+					// wrong whenever R != identity (i.e. after TrainOPQ).
+					table, err = enc.BuildADCTable(enc.RotateVector(q))
 				}
 				if err == nil && table != nil {
 					if searchCtx != nil {

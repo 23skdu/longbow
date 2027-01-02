@@ -758,6 +758,9 @@ func (s *VectorStore) DoAction(action *flight.Action, stream flight.FlightServic
 		if req.Name == "" {
 			return status.Errorf(codes.InvalidArgument, "dataset name is required")
 		}
+		if req.TurboQuantBits > 0 && (req.TurboQuantBits < 4 || req.TurboQuantBits > 8) {
+			return status.Errorf(codes.InvalidArgument, "turboquant_bits must be between 4 and 8 (1-3 bits collapse recall: round-trip cosine < 0.82), got %d", req.TurboQuantBits)
+		}
 
 		// Create metadata with longbow prefix
 		metaMap := make(map[string]string)

@@ -317,10 +317,40 @@ func (idx *IVFPQIndex) SearchInternal(ctx context.Context, queryVec []float32, k
 		}
 	}
 
-	// 4. Sort by distance and take top k
+	// 4. Sort by ADC distance, then exact-rescore an oversampled pool
+	// against the retained original vectors. ADC ranking alone (the previous
+	// behaviour) returns quantization order, not nearest neighbours; the
+	// rescore keeps the ADC pool wide (4k) and re-ranks it exactly, which is
+	// the standard PQ recall fix. Entries without a stored vector keep their
+	// ADC distance.
 	sort.Slice(results, func(i, j int) bool {
 		return results[i].Distance < results[j].Distance
 	})
+
+	pool := k * 4
+	if pool > len(results) {
+		pool = len(results)
+	}
+	if pool > k {
+		idx.mu.RLock()
+		for i := 0; i < pool; i++ {
+			vec, ok := idx.vectorStore[results[i].ID]
+			if !ok || len(vec) != idx.dim {
+				continue
+			}
+			var exact float32
+			for j := 0; j < idx.dim; j++ {
+				d := queryVec[j] - vec[j]
+				exact += d * d
+			}
+			results[i].Distance = exact
+		}
+		idx.mu.RUnlock()
+		sort.Slice(results[:pool], func(i, j int) bool {
+			return results[i].Distance < results[j].Distance
+		})
+		results = results[:pool]
+	}
 
 	if len(results) > k {
 		results = results[:k]

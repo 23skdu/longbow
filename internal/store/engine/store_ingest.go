@@ -259,7 +259,9 @@ func (s *VectorStore) lazyInitDatasetIndexLocked(ds *Dataset, name string, rec a
 						tqBits = config.IndexConfig.AutoQuantizeBits
 					}
 					if v := os.Getenv("LONGBOW_AUTO_QUANTIZE_BITS"); v != "" {
-						if b, err := strconv.Atoi(v); err == nil && (b == 2 || b == 4 || b == 8) {
+						// 4..8 only: below 4 bits the TurboQuant round-trip
+						// cosine collapses (see SetTurboQuantBits).
+						if b, err := strconv.Atoi(v); err == nil && b >= 4 && b <= 8 {
 							tqBits = b
 						}
 					}

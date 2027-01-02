@@ -277,6 +277,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Randomize search mode execution order per run using seed to break mode-order coupling (roadmap R12a)",
     )
     parser.add_argument(
+        "--recall",
+        action="store_true",
+        help="Compute brute-force Recall@10 for float32 Dense and gate baseline comparisons on recall drops >1pt (roadmap P1 recall gate)",
+    )
+    parser.add_argument(
         "--full", action="store_true", help="Run the full release candidate matrix (overrides dims/counts/dtypes if not explicitly set)"
     )
     parser.add_argument(

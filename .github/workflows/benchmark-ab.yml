@@ -1,0 +1,100 @@
+name: Benchmark A/B (interleaved, blocking)
+
+# Roadmap P1 (recall/perf gate): the interleaved A/B harness
+# (scripts/ab_benchmark.py) is the only benchmark comparison whose verdict
+# may block — separate-run-vs-baseline gates fire falsely 77-89% of the time
+# at a 10% threshold (scripts/ab_benchmark.py docstring). This workflow runs
+# that A/B (candidate = this ref, baseline = its first parent) plus the
+# unified --ci comparison with --recall, whose checkpoint gate fails on
+# Recall@10 drops > 1pt as well as QPS/index-time regressions.
+#
+# Trigger policy: this repository disables automatic push/pull_request
+# triggers (see ci.yml header). This workflow is therefore workflow_dispatch
+# only, matching ci.yml. To make it run on every PR, add push/pull_request
+# triggers here AND lift the policy comment in ci.yml in the same change.
+# Within a dispatch run it is blocking: no continue-on-error.
+
+on:
+  workflow_dispatch:
+    inputs:
+      threshold:
+        description: A/B regression threshold (%)
+        type: string
+        default: "5.0"
+      reps:
+        description: Interleaved A/B measurement pairs
+        type: string
+        default: "6"
+      counts:
+        description: Corpus sizes (comma-separated)
+        type: string
+        default: "10000,50000"
+      dtypes:
+        description: Vector dtypes (comma-separated)
+        type: string
+        default: "float32,int8"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark-ab:
+    name: Interleaved A/B + recall gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository (candidate)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Install Python dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r scripts/requirements.txt
+
+      - name: Build candidate binaries
+        run: |
+          make build
+          cp bin/longbow /tmp/longbow-candidate
+          cp bin/bench-tool /tmp/bench-tool-candidate || true
+
+      - name: Build baseline binaries (first parent)
+        run: |
+          BASE_SHA=$(git rev-parse HEAD^1)
+          echo "Baseline: $BASE_SHA"
+          git worktree add /tmp/longbow-base "$BASE_SHA"
+          make -C /tmp/longbow-base build
+          cp /tmp/longbow-base/bin/longbow /tmp/longbow-baseline
+          cp /tmp/longbow-base/bin/bench-tool /tmp/bench-tool-baseline || true
+
+      - name: Interleaved A/B gate (blocking)
+        run: |
+          python3 scripts/ab_benchmark.py \
+            --baseline-binary /tmp/longbow-baseline \
+            --candidate-binary /tmp/longbow-candidate \
+            --baseline-bench-tool /tmp/bench-tool-baseline \
+            --candidate-bench-tool /tmp/bench-tool-candidate \
+            --mode cpu \
+            --dims 128 \
+            --counts "${{ inputs.counts }}" \
+            --dtypes "${{ inputs.dtypes }}" \
+            --search-modes dense \
+            --reps "${{ inputs.reps }}" \
+            --threshold "${{ inputs.threshold }}"
+
+      - name: Unified CI comparison with recall gate (blocking)
+        run: |
+          python3 scripts/unified_benchmark.py --ci --runs 3 --recall \
+            --compare-baseline benchmarks/baseline_cpu.json \
+            --threshold 10

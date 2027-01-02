@@ -158,7 +158,7 @@ spec:
               value: {{ .Values.memory.layerEvictionThreshold | default 0.75 | quote }}
             - name: LONGBOW_MEMORY_REJECT_WRITES
               value: {{ .Values.memory.rejectWrites | quote }}
-            - name: LONGBOW_MEMORY_MAX_HARD
+            - name: LONGBOW_MAX_MEMORY_HARD
               value: {{ .Values.memory.maxMemoryHard | default "" | quote }}
             - name: LONGBOW_AUTO_SPILL_DISK
               value: {{ .Values.memory.autoSpillDisk | default false | quote }}

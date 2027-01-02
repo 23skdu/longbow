@@ -65,6 +65,11 @@ type BenchmarkResult struct {
 	// corpus or it could be the index - and the corpus is the half that is
 	// supposed to be a pure function of the seed.
 	CorpusDigest string `json:"corpus_digest,omitempty"`
+
+	// RecallAt10 is brute-force Recall@10 for the Dense mode when -recall is
+	// set (roadmap P1 recall gate); nil when not computed. Pointer so a
+	// genuine 0.0 is distinguishable from "not measured".
+	RecallAt10 *float64 `json:"recall_at_10,omitempty"`
 }
 
 // searchHit is one row of a search response: the "id"/"score" pair the server
@@ -208,6 +213,20 @@ func writeSummaryAndArtifacts(
 	}
 	log.Printf("[SEARCH] results digest %s over %d hits across %d modes (seed %d); two runs with the same seed must agree on it\n",
 		resultsDigest, totalHits, len(searchHitsByMode), seed)
+
+	// Roadmap P1: brute-force Recall@10 for Dense, so the harness can gate on
+	// correctness and not just speed (a disconnected graph reports fast).
+	if RecallEnabled {
+		if recall, ok := computeDenseRecallAt10(dtype, dim, queries, seed, searchHitsByMode["Dense"]); ok {
+			for i := range results {
+				if results[i].Name == "Search_Dense" {
+					r := recall
+					results[i].RecallAt10 = &r
+				}
+			}
+			log.Printf("[RECALL] Dense Recall@10=%.4f\n", recall)
+		}
+	}
 
 	// Item 34: pull the server's per-kernel GPU time breakdown.
 	if gpuProfileOut != "" {

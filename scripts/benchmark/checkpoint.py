@@ -46,6 +46,16 @@ def compare_baseline_file(output_file: str, baseline_path: str, threshold: float
                     r_data = r_cfg.get("search", {}).get(mode)
                     if not r_data:
                         continue
+                    # Roadmap P1 recall gate: a QPS-only gate rewards a
+                    # disconnected graph (it reports fast). A recall drop of
+                    # more than 1 point fails regardless of QPS movement.
+                    b_recall = b_data.get("recall_at_10")
+                    r_recall = r_data.get("recall_at_10")
+                    if b_recall is not None and r_recall is not None and r_recall < b_recall - 0.01:
+                        regressions.append(
+                            f"  {b_cfg['dim']}d/{b_cfg['dtype']}/{b_cfg['count']}v "
+                            f"{mode}: recall@10 {b_recall:.4f} -> {r_recall:.4f} (>0.01 drop)"
+                        )
                     b_qps = b_data.get("qps", 0)
                     r_qps = r_data.get("qps", 0)
                     if b_qps <= 0:

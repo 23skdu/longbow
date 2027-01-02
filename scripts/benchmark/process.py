@@ -163,6 +163,8 @@ def parse_bench_json(json_file):
                 if entry.get("search_results_digest") and "search_results_digest" not in metrics:
                     metrics["search_results_digest"] = entry["search_results_digest"]
 
+                if entry.get("recall_at_10") is not None:
+                    metrics[f"{prefix}_recall_at_10"] = entry["recall_at_10"]
                 metrics[f"{prefix}_qps"] = entry.get("throughput", 0)
                 metrics[f"{prefix}_mean_ms"] = entry.get("mean_latency_ms", 0)
                 metrics[f"{prefix}_p50_ms"] = entry.get("p50_latency_ms", 0)

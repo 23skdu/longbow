@@ -294,12 +294,12 @@ func TestTurboQuantGraphIsConnected(t *testing.T) {
 // index built from the same corpus.
 //
 // It is deliberately relative rather than absolute. Absolute recall on this
-// corpus is low for both dtypes, for two reasons that are properties of the
-// fixture rather than of the code under test: the in-process MockDataset harness
-// does not reliably return a corpus vector as its own nearest neighbour (see
-// TestDenseRecallHarnessSanity, 69%), and uniform random vectors in 128
+// corpus is low for both dtypes because uniform random vectors in 128
 // dimensions have no cluster structure, which is close to a worst case for
-// graph search. Measured here: float32 0.045, turboquant4 0.120.
+// graph search. (The harness self-hit defect this comment used to also blame
+// measured 1.000 on 2027-01-01 and is now gated in
+// TestDenseRecallHarnessSanity.) Measured here: float32 0.045, turboquant4
+// 0.120.
 //
 // The assertion that matters is the direction of the comparison, not its
 // magnitude. A regression that made TurboQuant selection blind again - the
@@ -391,12 +391,11 @@ func TestTurboQuantRecallNotBelowFloat32(t *testing.T) {
 // behaves correctly should return it every time, because the query is in the
 // corpus at distance zero.
 //
-// It returns it only about two thirds of the time, on float32 as well as on
-// TurboQuant. That is a property of the harness, not of either index, and it is
-// recorded as a measured observation rather than a gate: asserting a threshold
-// here would fail CI until the harness itself is fixed. Until then, no absolute
-// recall figure from this harness is trustworthy - which is why
-// TestTurboQuantRecallNotBelowFloat32 is written as a relative comparison.
+// It used to return it only about two thirds of the time (~69%), which forced
+// every recall assertion in this harness to be relative-only. Re-measured
+// 2027-01-01 (roadmap P1 recall gate): self_hit = 1.000 over 200 probes — the
+// harness defect is fixed, so this is now a hard gate (>= 0.99), and absolute
+// recall figures from this harness are trustworthy again.
 func TestDenseRecallHarnessSanity(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("skipping heavy test under short mode or race detector")
@@ -428,6 +427,10 @@ func TestDenseRecallHarnessSanity(t *testing.T) {
 		}
 	}
 	t.Logf("HARNESS self_hit=%.3f over %d probes", float64(hits)/probes, probes)
+	if float64(hits)/probes < 0.99 {
+		t.Fatalf("self-hit rate %.3f < 0.99: in-process harness regressed; "+
+			"absolute recall figures from this harness are not trustworthy below this floor", float64(hits)/probes)
+	}
 }
 
 // TestTQComputeBatchMatchesPerCandidate pins the batched TurboQuant distance

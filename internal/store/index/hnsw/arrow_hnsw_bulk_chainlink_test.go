@@ -270,10 +270,11 @@ func TestBulkInsert_UnorderedCorpusStaysReachable(t *testing.T) {
 }
 
 // TestBulkInsert_UnorderedCorpusRecallFloored records absolute recall on
-// unordered input. It is a floor, not a target: the in-process harness returns a
-// corpus vector as its own nearest neighbour only about 69% of the time
-// (TestDenseRecallHarnessSanity), and uniform random 128-d vectors are close to a
-// worst case for graph search, so the absolute number is low by construction.
+// unordered input. It is a floor, not a target: uniform random 128-d vectors
+// are close to a worst case for graph search, so the absolute number is low
+// by construction. (The harness self-hit defect this comment used to blame —
+// ~69% in TestDenseRecallHarnessSanity — measured 1.000 on 2027-01-01 and is
+// now gated at >= 0.99.)
 func TestBulkInsert_UnorderedCorpusRecallFloored(t *testing.T) {
 	n, dims, k, probes, batch := 20_000, 128, 10, 20, 10_000
 	if raceEnabled {

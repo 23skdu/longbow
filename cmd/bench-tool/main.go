@@ -71,6 +71,7 @@ func main() {
 		"Write every search hit (mode -> query -> id/score) to this JSON file. Item 31: two runs with the same seed must agree here bit for bit; this is what the digest in -json is computed over.")
 	gpuProfileOut := flag.String("gpu-profile-out", "",
 		"Write the server's per-kernel GPU time breakdown to this JSON file (roadmap Item 34). Empty skips the call; a server without GPU profiling answers an empty, unsupported profile rather than an error.")
+	recall := flag.Bool("recall", false, "Compute brute-force Recall@10 for the Dense mode (float32 only) and record it in the JSON report. The Python harness gates on recall regressions, so a fast-but-wrong index cannot pass on QPS alone (roadmap P1).")
 	reset := flag.Bool("reset", false, "Reset dataset in-place before running the benchmark")
 	flag.Parse()
 
@@ -114,6 +115,8 @@ func main() {
 	// R11: fixed seed and timestamp for deterministic corpus & queries.
 	TemporalAsOfNanos = *temporalAsOf
 	RunSeed = *seed
+	RecallEnabled = *recall
+	BenchScale = *scale
 
 	var start time.Time
 	var corpusDigest string

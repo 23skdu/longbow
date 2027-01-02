@@ -241,6 +241,7 @@ class ConfigRunnerMixin:
             seed_arg = ""
             self.current_config_seed = None
         shuffle_arg = " -shuffle-modes" if getattr(self.args, "shuffle_modes", False) else ""
+        recall_arg = " -recall" if getattr(self.args, "recall", False) else ""
         # Item 34: on a GPU run, ask the server for its per-kernel device time
         # and keep it beside the pprof snapshots, so a run that got slower can
         # be attributed to a kernel rather than to "GPU".
@@ -250,7 +251,7 @@ class ConfigRunnerMixin:
             gpu_profile_path = os.path.join(self.log_dir, f"gpu_kernel_profile_{label}.json")
             gpu_profile_arg = f" -gpu-profile-out {gpu_profile_path}"
             self.current_gpu_profile = gpu_profile_path
-        cmd = f"{bench_tool} -mode vec -uri {uri} -dim {dim} -dtype {wire_dtype}{tq_arg}{seed_arg}{shuffle_arg} -scale {batch_size} -queries {self.args.queries} -workers {self.args.workers} -dataset {label} -json {json_file} -search-modes {search_modes}{extra_args}{gpu_profile_arg}"
+        cmd = f"{bench_tool} -mode vec -uri {uri} -dim {dim} -dtype {wire_dtype}{tq_arg}{seed_arg}{shuffle_arg}{recall_arg} -scale {batch_size} -queries {self.args.queries} -workers {self.args.workers} -dataset {label} -json {json_file} -search-modes {search_modes}{extra_args}{gpu_profile_arg}"
         cpu_affinity = getattr(self.args, "cpu_affinity", None) or os.environ.get("LONGBOW_CPU_AFFINITY")
         if cpu_affinity and platform.system() == "Linux":
             cmd = f"taskset -c {cpu_affinity} {cmd}"
@@ -407,6 +408,7 @@ class ConfigRunnerMixin:
                     "p50": metrics.get(f"{prefix}_p50_ms", 0),
                     "p95": metrics.get(f"{prefix}_p95_ms", 0),
                     "p99": metrics.get(f"{prefix}_p99_ms", 0),
+                    "recall_at_10": metrics.get(f"{prefix}_recall_at_10"),
                 }
 
         # Validate mode field - warn if any mode returns 0 QPS

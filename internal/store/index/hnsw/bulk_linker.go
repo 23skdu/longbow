@@ -422,19 +422,23 @@ func (h *ArrowHNSW) linkRemainingNodes(
 					linkDist := append(ctxLink.linkDist[:0], float32(0))
 					ctxLink.linkDist = linkDist[:0]
 					if lc == 0 && node.id > 0 && bulkChainLinksEnabled {
+						// Unconditional chain link: gating this edge on candidate
+						// proximity was tried and reverted — on unordered input it
+						// rejects nearly every chain edge and strands nodes
+						// (TQ4 reachability 98.2% -> 81.8% at 20k; see
+						// arrow_hnsw_bulk_chainlink_test.go). The predecessor edge
+						// is where most inbound edges come from; P3 below is the
+						// backstop for any node still at zero in-degree.
 						h.computeDistances(ctxLink, data, node.id-1, linkSrc, linkDist)
-						medianDist := candidates[len(candidates)/2].Dist
-						if linkDist[0] <= medianDist {
-							ops = append(ops, linkOp{
-								target:  node.id - 1,
-								src:     node.id,
-								dist:    linkDist[0],
-								maxConn: int32(h.mMax0.Load()), // #nosec G115
-							})
-							backSrc := append(ctxLink.linkSrc[:0], node.id-1)
-							ctxLink.linkSrc = backSrc[:0]
-							_ = h.AddConnectionsBatch(ctxLink, data, node.id, backSrc, linkDist, lc, int(h.mMax0.Load()))
-						}
+						ops = append(ops, linkOp{
+							target:  node.id - 1,
+							src:     node.id,
+							dist:    linkDist[0],
+							maxConn: int32(h.mMax0.Load()), // #nosec G115
+						})
+						backSrc := append(ctxLink.linkSrc[:0], node.id-1)
+						ctxLink.linkSrc = backSrc[:0]
+						_ = h.AddConnectionsBatch(ctxLink, data, node.id, backSrc, linkDist, lc, int(h.mMax0.Load()))
 					}
 
 					m := h.m.Load()
@@ -581,7 +585,11 @@ func (h *ArrowHNSW) linkRemainingNodes(
 			}
 
 			// P3: R26 - guarantee that node.id has at least one inbound edge in layer 0.
-			if lc == 0 && InboundEdgeGuardEnabled {
+			// Deliberately NOT gated on InboundEdgeGuardEnabled: that knob controls
+			// pruning-time protection during AddConnectionsBatch, but the bulk
+			// rescue must run in every configuration (Helm ships the guard off),
+			// or bulk-built graphs strand zero-in-degree nodes that no ef can reach.
+			if lc == 0 {
 				if err := ctx.Err(); err != nil {
 					return nil, 0, 0, err
 				}

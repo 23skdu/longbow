@@ -157,8 +157,11 @@ env:
   # build, taking index time from 23.5s to 215s for no measurable QPS gain.
   LONGBOW_HNSW_BULK_MIN_DEGREE_RATIO: "0"    # Floor as a fraction of MMAX0 (0 disables)
   LONGBOW_HNSW_BULK_MAX_HOP_DEPTH: "1.5"     # Multiple of log(N)/log(MMax0) descent depth (0 disables)
-  # R26 last-inbound-edge invariant. Off by default: it changes what a
-  # predicate-filtered search can reach, and buys only +19/20000 reachability.
+  # R26 last-inbound-edge invariant during pruning. Off by default: it changes
+  # what a predicate-filtered search can reach, and buys only +19/20000
+  # reachability. NOTE: bulk-build rescue (chain links + the P3 inbound-edge
+  # guarantee in the bulk linker) is independent of this knob and always runs;
+  # this only controls protection inside AddConnectionsBatch pruning.
   LONGBOW_HNSW_INBOUND_GUARD: "0"
 
 # RDMA (RoCEv2) Configuration

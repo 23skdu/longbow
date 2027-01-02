@@ -2,7 +2,6 @@ package hnsw
 
 import (
 	"context"
-	"math"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -118,10 +117,7 @@ func (h *ArrowHNSW) RepairTombstones(ctx context.Context, batchSize int) int {
 				// Add existing VALID neighbors
 				for _, neighborID := range allNeighbors {
 					if !h.deleted.Contains(neighborID) {
-						dist, err := h.distFunc(getVec(h, data, nid), getVec(h, data, neighborID))
-						if err != nil {
-							dist = math.MaxFloat32
-						}
+						dist := h.repairDistance(poolCtx, data, nid, neighborID)
 						poolCtx.candidates.Push(types.Candidate{ID: neighborID, Dist: dist})
 						poolCtx.visited.Set(int(neighborID))
 					}
@@ -152,16 +148,9 @@ func (h *ArrowHNSW) RepairTombstones(ctx context.Context, batchSize int) int {
 							continue
 						}
 
-						v1 := getVec(h, data, nid)
-						v2 := getVec(h, data, candidateID)
-						if v1 != nil && v2 != nil {
-							dist, err := h.distFunc(v1, v2)
-							if err != nil {
-								dist = math.MaxFloat32
-							}
-							poolCtx.candidates.Push(types.Candidate{ID: candidateID, Dist: dist})
-							poolCtx.visited.Set(int(candidateID))
-						}
+						dist := h.repairDistance(poolCtx, data, nid, candidateID)
+						poolCtx.candidates.Push(types.Candidate{ID: candidateID, Dist: dist})
+						poolCtx.visited.Set(int(candidateID))
 					}
 				}
 
@@ -232,10 +221,13 @@ func (h *ArrowHNSW) RepairTombstones(ctx context.Context, batchSize int) int {
 	return repaired
 }
 
-func getVec(h *ArrowHNSW, data *types.GraphData, id uint32) []float32 {
-	v := h.mustGetVectorFromData(data, id)
-	if vf32, ok := v.([]float32); ok {
-		return vf32
-	}
-	return nil
+// repairDistance computes the type-aware distance between two nodes for
+// tombstone rewiring. It goes through computeDistances (the same dispatcher
+// insertion/search use) so repair works for all 15 dtypes, not only float32 —
+// the previous getVec helper returned nil for every other type, silently
+// no-oping repair for them.
+func (h *ArrowHNSW) repairDistance(ctx *ArrowSearchContext, data *types.GraphData, from, to uint32) float32 {
+	var dist [1]float32
+	h.computeDistances(ctx, data, from, []uint32{to}, dist[:])
+	return dist[0]
 }

@@ -728,7 +728,10 @@ func (h *ArrowHNSW) ensureInboundEdge(ctx *ArrowSearchContext, data *types.Graph
 	}
 	_ = pn.UpdateNeighbors(host, &ctx.inboundApplier)
 
-	if lastNew := ctx.inboundApplier.lastNew; lastNew != nil && InboundEdgeGuardEnabled {
+	// Bookkeeping is unconditional here (unlike pruning-time protection):
+	// the bulk P3 rescue loop re-reads inDegreeL0 to decide whether its edge
+	// landed, and runs with the guard disabled in Helm deployments.
+	if lastNew := ctx.inboundApplier.lastNew; lastNew != nil {
 		h.updateInDegreeL0Diff(ctx.inboundApplier.lastOld, lastNew)
 	}
 }

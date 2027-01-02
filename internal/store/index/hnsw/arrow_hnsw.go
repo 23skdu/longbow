@@ -121,6 +121,9 @@ type ArrowHNSW struct {
 
 	deleted   *roaring.Bitmap
 	deletedMu sync.RWMutex
+	// repairRunning guards the delete-triggered background tombstone repair
+	// (see Delete): at most one repair pass runs at a time per index.
+	repairRunning atomic.Bool
 
 	repairAgent *RepairAgent
 

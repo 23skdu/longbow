@@ -340,10 +340,12 @@ func (h *ArrowHNSW) SearchHybridWithConfig(ctx context.Context, query []float32,
 		return h.searchCPUOnly(ctx, query, k)
 	}
 
-	// Fallback to CPU search when query size / count is too small (e.g. less than 256 dimensions/elements)
-	// to bypass launch and double-buffering latency overheads.
-	if len(query) < 256 {
-		metrics.GPUFallbackTotal.WithLabelValues("small_query_bypass").Inc()
+	// Work-based gate (was len(query) < 256 — that compared DIMENSION, so
+	// every 128d search bypassed GPU hybrid entirely, including at 1M
+	// vectors where GPU brute-force wins). Below ~1M MACs the launch +
+	// transfer overheads dominate; above it the GPU path pays.
+	if int64(vectorCount)*int64(len(query)) < 1<<20 {
+		metrics.GPUFallbackTotal.WithLabelValues("small_work_bypass").Inc()
 		return h.searchCPUOnly(ctx, query, k)
 	}
 

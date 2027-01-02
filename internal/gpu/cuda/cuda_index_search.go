@@ -186,6 +186,23 @@ func (idx *CUDAIndex) Search(vector []float32, k int) ([]int64, []float32, error
 		profL2Batched.end(cStream)
 	}
 
+	// GPU top-k (roadmap P1 GPU): select on-device and copy back only k
+	// results instead of all N distances + a CPU O(N log N) sort. The
+	// existing single-block select_topk_kernel was defined but never called.
+	// Guarded to k <= 1024 (its heap lives in bounded shared memory).
+	if k <= 1024 {
+		if posIDs, topDists, ok := idx.gpuTopK(dAllDists, totalVecs, k, cStream); ok {
+			resultIDs := make([]int64, len(posIDs))
+			for i, pos := range posIDs {
+				if pos >= 0 && int(pos) < len(idx.idList) {
+					resultIDs[i] = idx.idList[pos]
+				}
+			}
+			metrics.RecordGPUSearch(time.Since(start), "cuda", k)
+			return resultIDs, topDists, nil
+		}
+	}
+
 	hAllDists := make([]float32, totalVecs)
 	distBytes := int64(totalVecs * 4)
 
@@ -244,6 +261,93 @@ func (idx *CUDAIndex) Search(vector []float32, k int) ([]int64, []float32, error
 	metrics.RecordGPUSearch(duration, "cuda", k)
 
 	return resultIDs, resultDistances, nil
+}
+
+// gpuTopK runs the device-side top-k kernel over a distances buffer and
+// copies back only the k winning (position, distance) pairs. Positions are
+// indices into idList; the caller maps them to ids. The identity-id device
+// buffer is cached per vector count (rebuilt when the count changes).
+// Serialized on topkMu: the kernel is single-block today, so concurrent
+// launches would serialize on the stream anyway, and the cached buffer must
+// not be freed/replaced mid-launch.
+func (idx *CUDAIndex) gpuTopK(dAllDists unsafe.Pointer, totalVecs, k int, stream C.cudaStream_t) ([]int64, []float32, bool) {
+	idx.topkMu.Lock()
+	defer idx.topkMu.Unlock()
+
+	idsBuf, err := idx.ensureTopkIDsLocked(totalVecs)
+	if err != nil {
+		return nil, nil, false
+	}
+	dOutDist, err := idx.allocGPUMem(int64(k * 4))
+	if err != nil {
+		return nil, nil, false
+	}
+	defer idx.freeGPUMem(dOutDist)
+	dOutIDs, err := idx.allocGPUMem(int64(k * 8))
+	if err != nil {
+		return nil, nil, false
+	}
+	defer idx.freeGPUMem(dOutIDs)
+
+	C.launch_topk_kernel(
+		(*C.float)(dAllDists),
+		(*C.int64_t)(idsBuf),
+		C.int(totalVecs),
+		C.int(k),
+		(*C.float)(dOutDist),
+		(*C.int64_t)(dOutIDs),
+		stream,
+	)
+	if stream != nil {
+		_ = StreamSynchronize(unsafe.Pointer(stream))
+	}
+
+	// The kernel writes k entries sorted ascending by distance. Guard
+	// against a failed launch (e.g. shared-memory sizing) surfacing as
+	// garbage: a failed launch leaves the stream in an error state that
+	// cudaMemcpy reports.
+	hDists := make([]float32, k)
+	hIDs := make([]int64, k)
+	if ret := C.cudaMemcpy(unsafe.Pointer(&hDists[0]), dOutDist, C.size_t(k*4), C.cudaMemcpyDeviceToHost); ret != C.cudaSuccess {
+		return nil, nil, false
+	}
+	if ret := C.cudaMemcpy(unsafe.Pointer(&hIDs[0]), dOutIDs, C.size_t(k*8), C.cudaMemcpyDeviceToHost); ret != C.cudaSuccess {
+		return nil, nil, false
+	}
+	for _, id := range hIDs {
+		if id < 0 || int(id) >= totalVecs {
+			return nil, nil, false
+		}
+	}
+	return hIDs, hDists, true
+}
+
+// ensureTopkIDsLocked returns the cached device identity-id buffer for n
+// positions, rebuilding it when the count changed. Caller holds topkMu.
+func (idx *CUDAIndex) ensureTopkIDsLocked(n int) (unsafe.Pointer, error) {
+	if idx.topkIDsBuf != nil && idx.topkIDsN == n {
+		return idx.topkIDsBuf, nil
+	}
+	if idx.topkIDsBuf != nil {
+		_ = idx.freeGPUMem(idx.topkIDsBuf)
+		idx.topkIDsBuf = nil
+		idx.topkIDsN = 0
+	}
+	buf, err := idx.allocGPUMem(int64(n * 8))
+	if err != nil {
+		return nil, err
+	}
+	host := make([]int64, n)
+	for i := range host {
+		host[i] = int64(i)
+	}
+	if ret := C.cudaMemcpy(buf, unsafe.Pointer(&host[0]), C.size_t(n*8), C.cudaMemcpyHostToDevice); ret != C.cudaSuccess {
+		_ = idx.freeGPUMem(buf)
+		return nil, fmt.Errorf("cudaMemcpy topk ids failed: %d", ret)
+	}
+	idx.topkIDsBuf = buf
+	idx.topkIDsN = n
+	return buf, nil
 }
 
 // SearchBatch runs the search batch operation.

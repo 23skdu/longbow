@@ -409,7 +409,13 @@ func (c *float32ToFloat32Computer) ComputeSingle(id uint32) (float32, error) {
 
 // ComputeBatch runs the compute batch operation.
 func (c *float32ToFloat32Computer) ComputeBatch(ids []uint32, dst []float32) ([]float32, error) {
-	if c.h.gpuEnabled && c.h.gpuIndex != nil && len(ids) >= 256 {
+	// Work-based gate replacing a flat len(ids) >= 256 that traversal blocks
+	// (64) could never reach, making GPU batch distance dead code. Per-block
+	// offload only pays when ids*dim approaches launch+transfer cost
+	// (~256k MACs); accumulating candidates across hops to reach it is a
+	// larger change (deferred), so traversal normally stays on CPU SIMD and
+	// GPU serves whole-index search (SearchHybrid/brute force).
+	if c.h.gpuEnabled && c.h.gpuIndex != nil && len(ids)*len(c.q) >= 1<<18 {
 		gpuDists, err := c.h.ComputeDistancesBatch(c.q, ids)
 		if err == nil {
 			if cap(dst) < len(ids) {

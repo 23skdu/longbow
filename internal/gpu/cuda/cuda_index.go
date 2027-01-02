@@ -56,6 +56,12 @@ type CUDAIndex struct {
 
 	vectorCount int
 	idList      []int64
+
+	// Cached device-side identity ids (0..n-1) for launch_topk_kernel,
+	// rebuilt when the vector count changes; guarded by topkMu.
+	topkMu      sync.Mutex
+	topkIDsBuf  unsafe.Pointer
+	topkIDsN    int
 	pqM         int // PQ subquantizer count
 	tqStride    int // TQ bytes per vector
 	tqBitsAngle int // TQ bits per angle
@@ -207,6 +213,15 @@ func (idx *CUDAIndex) Close() error {
 	}
 
 	idx.Flush()
+
+	// Free the cached top-k identity buffer before the memory pool closes
+	// (freeGPUMem routes through it). Searches hold idx.mu.RLock, so no
+	// top-k launch can be in flight under Close's write lock.
+	if idx.topkIDsBuf != nil {
+		_ = idx.freeGPUMem(idx.topkIDsBuf)
+		idx.topkIDsBuf = nil
+		idx.topkIDsN = 0
+	}
 
 	if idx.pager != nil {
 		idx.pager.Close()

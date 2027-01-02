@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/23skdu/longbow/internal/metrics"
@@ -48,6 +49,9 @@ type StorageEngine struct {
 	mu              sync.RWMutex // Protects reconfiguration
 	stopChan        chan struct{}
 	snapshotBackend SnapshotBackend
+
+	snapshotFunc    func() error
+	snapshotStarted atomic.Bool
 }
 
 // RLockSnapshot acquires a read lock that prevents concurrent snapshots.
@@ -129,8 +133,71 @@ func (e *StorageEngine) InitWAL() error {
 	if err := e.walBatcher.Start(); err != nil {
 		return fmt.Errorf("failed to start WAL batcher: %w", err)
 	}
+	e.startErrDrain()
 
 	return nil
+}
+
+// startErrDrain consumes asynchronous WAL flush errors (WALBatcher.ErrCh).
+// Nobody consumed this channel in production before: flush failures were
+// silently dropped once the buffer filled. Errors are now logged and counted
+// in longbow_wal_write_errors_total so WAL/memory divergence is observable.
+func (e *StorageEngine) startErrDrain() {
+	if e.walBatcher == nil {
+		return
+	}
+	go func() {
+		for {
+			select {
+			case <-e.stopChan:
+				return
+			case err := <-e.walBatcher.ErrCh:
+				metrics.WALWriteErrors.Inc()
+				log.Error().Err(err).Msg("storage: asynchronous WAL flush failed; acked writes may not be durable")
+			}
+		}
+	}()
+}
+
+// SetSnapshotFunc registers the callback the periodic snapshot ticker
+// invokes every config.SnapshotInterval. The store layer wires this to
+// VectorStore.Snapshot; the storage engine cannot snapshot datasets itself.
+// The ticker is a no-op when SnapshotInterval <= 0 or no callback is set.
+// (Before this, SnapshotInterval was stored in the config and never read:
+// snapshots happened only on graceful shutdown, so crash recovery replayed
+// the entire WAL history since the last clean exit.)
+func (e *StorageEngine) SetSnapshotFunc(fn func() error) {
+	e.mu.Lock()
+	e.snapshotFunc = fn
+	shouldStart := fn != nil && e.config.SnapshotInterval > 0 && !e.snapshotStarted.Load()
+	if shouldStart {
+		e.snapshotStarted.Store(true)
+	}
+	e.mu.Unlock()
+	if shouldStart {
+		go e.snapshotTickerLoop()
+	}
+}
+
+func (e *StorageEngine) snapshotTickerLoop() {
+	ticker := time.NewTicker(e.config.SnapshotInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-e.stopChan:
+			return
+		case <-ticker.C:
+			e.mu.RLock()
+			fn := e.snapshotFunc
+			e.mu.RUnlock()
+			if fn == nil {
+				continue
+			}
+			if err := fn(); err != nil {
+				log.Error().Err(err).Msg("storage: periodic snapshot failed")
+			}
+		}
+	}
 }
 
 // WriteToWAL writes a record to the WAL.

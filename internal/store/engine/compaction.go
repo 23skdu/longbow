@@ -49,6 +49,7 @@ func DefaultCompactionConfig() *CompactionConfig {
 	return &CompactionConfig{
 		Enabled:               true,
 		CheckInterval:         5 * time.Minute,
+		MinBatchesToCompact:   10,
 		MinFragmentationRatio: 0.3,
 		MinDeletedNodes:       1000,
 		MaxCompactionTime:     30 * time.Minute,

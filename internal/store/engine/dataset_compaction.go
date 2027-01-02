@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"sort"
 
 	"github.com/23skdu/longbow/internal/store/types"
 
@@ -33,6 +32,14 @@ func (d *Dataset) Compact(fragmentedIdxs, hotIdxs []int) error {
 	for id, loc := range d.PrimaryIndex {
 		primarySnapshot[id] = loc
 	}
+	numericSnapshot := make(map[int64]RowLocation, len(d.NumericPrimaryIndex))
+	for id, loc := range d.NumericPrimaryIndex {
+		numericSnapshot[id] = loc
+	}
+	uint64Snapshot := make(map[uint64]RowLocation, len(d.Uint64PrimaryIndex))
+	for id, loc := range d.Uint64PrimaryIndex {
+		uint64Snapshot[id] = loc
+	}
 	d.dataMu.RUnlock()
 
 	defer func() {
@@ -59,12 +66,12 @@ func (d *Dataset) Compact(fragmentedIdxs, hotIdxs []int) error {
 		infos[i] = batchInfo{idx: i, hits: hits, ratio: ratio}
 	}
 
-	sort.Slice(infos, func(i, j int) bool {
-		if infos[i].hits != infos[j].hits {
-			return infos[i].hits > infos[j].hits
-		}
-		return infos[i].ratio < infos[j].ratio
-	})
+	// Batches keep their original positions. A previous version re-sorted
+	// batches hot-first here; the swap-phase remap then had to invert the
+	// permutation and used new row indexes to look up old locations, which
+	// corrupted PrimaryIndex for squashed batches (and never touched the
+	// numeric indexes at all). Squashing in place needs no permutation:
+	// newBatchIdx == oldBatchIdx for every batch.
 
 	// 3. Build new state (heavy lifting outside lock)
 	newRecords := make([]arrow.RecordBatch, 0, len(oldRecords))
@@ -80,6 +87,37 @@ func (d *Dataset) Compact(fragmentedIdxs, hotIdxs []int) error {
 	for id, loc := range primarySnapshot {
 		reversePrimary[Location{BatchIdx: loc.BatchIdx, RowIdx: loc.RowIdx}] = id
 	}
+	reverseNumeric := make(map[Location]int64, len(numericSnapshot))
+	for id, loc := range numericSnapshot {
+		reverseNumeric[Location{BatchIdx: loc.BatchIdx, RowIdx: loc.RowIdx}] = id
+	}
+	reverseUint64 := make(map[Location]uint64, len(uint64Snapshot))
+	for id, loc := range uint64Snapshot {
+		reverseUint64[Location{BatchIdx: loc.BatchIdx, RowIdx: loc.RowIdx}] = id
+	}
+
+	// Location updates are recorded against OLD locations during the build
+	// phase (when both sides of the mapping are known) and applied verbatim
+	// at swap time — for all three primary indexes, not just the string one.
+	primaryUpdates := make(map[string]RowLocation)
+	numericUpdates := make(map[int64]RowLocation)
+	uint64Updates := make(map[uint64]RowLocation)
+	recordLocation := func(oldLoc, newLoc Location) {
+		if id, ok := reversePrimary[oldLoc]; ok {
+			primaryUpdates[id] = RowLocation{BatchIdx: newLoc.BatchIdx, RowIdx: newLoc.RowIdx}
+		}
+		if id, ok := reverseNumeric[oldLoc]; ok {
+			numericUpdates[id] = RowLocation{BatchIdx: newLoc.BatchIdx, RowIdx: newLoc.RowIdx}
+		}
+		if id, ok := reverseUint64[oldLoc]; ok {
+			uint64Updates[id] = RowLocation{BatchIdx: newLoc.BatchIdx, RowIdx: newLoc.RowIdx}
+		}
+		if d.Index != nil {
+			if vid, ok := d.Index.GetVectorID(oldLoc); ok {
+				indexMapping[vid] = newLoc
+			}
+		}
+	}
 
 	for newBatchIdx, info := range infos {
 		oldBatchIdx := info.idx
@@ -91,16 +129,13 @@ func (d *Dataset) Compact(fragmentedIdxs, hotIdxs []int) error {
 			newRecords = append(newRecords, newRec)
 
 			for oldRow, newRow := range rowMapping {
-				oldLoc := Location{BatchIdx: oldBatchIdx, RowIdx: oldRow}
-				if _, ok := reversePrimary[oldLoc]; ok {
-					if newRow != -1 {
-						if d.Index != nil {
-							if vid, ok := d.Index.GetVectorID(oldLoc); ok {
-								indexMapping[vid] = Location{BatchIdx: newBatchIdx, RowIdx: newRow}
-							}
-						}
-					}
+				if newRow == -1 {
+					continue
 				}
+				recordLocation(
+					Location{BatchIdx: oldBatchIdx, RowIdx: oldRow},
+					Location{BatchIdx: newBatchIdx, RowIdx: newRow},
+				)
 			}
 		} else {
 			rec.Retain()
@@ -109,14 +144,10 @@ func (d *Dataset) Compact(fragmentedIdxs, hotIdxs []int) error {
 				newTombstones[newBatchIdx] = tombstones
 			}
 			for row := 0; row < int(rec.NumRows()); row++ {
-				oldLoc := Location{BatchIdx: oldBatchIdx, RowIdx: row}
-				if _, ok := reversePrimary[oldLoc]; ok {
-					if d.Index != nil {
-						if vid, ok := d.Index.GetVectorID(oldLoc); ok {
-							indexMapping[vid] = Location{BatchIdx: newBatchIdx, RowIdx: row}
-						}
-					}
-				}
+				recordLocation(
+					Location{BatchIdx: oldBatchIdx, RowIdx: row},
+					Location{BatchIdx: newBatchIdx, RowIdx: row},
+				)
 			}
 		}
 	}
@@ -138,36 +169,40 @@ func (d *Dataset) Compact(fragmentedIdxs, hotIdxs []int) error {
 	d.replaceRecords(finalRecords)
 	d.replaceTombstones(newTombstones)
 
-	// Update PrimaryIndex for remapped IDs
-	for _, locAny := range indexMapping {
-		loc := locAny.(Location)
-		// Find the string ID from the snapshot reverse map
-		oldBatchIdx := infos[loc.BatchIdx].idx
-		oldLoc := Location{BatchIdx: oldBatchIdx, RowIdx: loc.RowIdx}
-		if id, ok := reversePrimary[oldLoc]; ok {
-			d.PrimaryIndex[id] = RowLocation{BatchIdx: loc.BatchIdx, RowIdx: loc.RowIdx}
-		}
+	// Apply the location updates recorded during the build phase, to all
+	// three primary indexes.
+	for id, loc := range primaryUpdates {
+		d.PrimaryIndex[id] = loc
+	}
+	for id, loc := range numericUpdates {
+		d.NumericPrimaryIndex[id] = loc
+	}
+	for id, loc := range uint64Updates {
+		d.Uint64PrimaryIndex[id] = loc
 	}
 
-	// Remove deleted IDs from PrimaryIndex
+	// Remove deleted IDs from all primary indexes (squashed rows are gone).
 	for oldBatchIdx, ts := range oldTombstones {
 		if ts == nil {
 			continue
 		}
-		// Find which new batch this corresponds to
 		newBatchIdx, ok := oldToNewBatchIdx[oldBatchIdx]
 		if !ok {
 			continue
 		}
 
-		// Re-check deletions for squashed rows
 		if infos[newBatchIdx].ratio > 0.1 {
-			// This was a squashed batch, rows marked for deletion are gone
 			for row := 0; row < int(oldRecords[oldBatchIdx].NumRows()); row++ {
 				if ts.Contains(row) {
 					oldLoc := Location{BatchIdx: oldBatchIdx, RowIdx: row}
 					if id, ok := reversePrimary[oldLoc]; ok {
 						delete(d.PrimaryIndex, id)
+					}
+					if id, ok := reverseNumeric[oldLoc]; ok {
+						delete(d.NumericPrimaryIndex, id)
+					}
+					if id, ok := reverseUint64[oldLoc]; ok {
+						delete(d.Uint64PrimaryIndex, id)
 					}
 				}
 			}
@@ -274,9 +309,28 @@ func (d *Dataset) filterArray(arr arrow.Array, indices []int, pool memory.Alloca
 		return b.NewArray()
 	}
 
-	// Fallback to simple Slice if indices are contiguous (best effort)
-	if len(indices) > 0 {
-		return array.NewSlice(arr, int64(indices[0]), int64(indices[len(indices)-1]+1))
+	// Generic fallback for every other type (Float64 vector columns, nested
+	// types, ...): slice each kept row and concatenate. The previous
+	// fallback returned one contiguous slice from the first to the last kept
+	// index, silently including deleted rows between them.
+	if len(indices) == 0 {
+		return array.NewSlice(arr, 0, 0)
 	}
-	return array.NewSlice(arr, 0, 0)
+	slices := make([]arrow.Array, len(indices))
+	for i, idx := range indices {
+		slices[i] = array.NewSlice(arr, int64(idx), int64(idx)+1)
+	}
+	defer func() {
+		for _, s := range slices {
+			s.Release()
+		}
+	}()
+	out, err := array.Concatenate(slices, pool)
+	if err != nil {
+		// Concatenate only fails on type mismatch, which cannot happen for
+		// slices of one array; fall back to an empty slice rather than
+		// corrupt rows if it ever does.
+		return array.NewSlice(arr, 0, 0)
+	}
+	return out
 }

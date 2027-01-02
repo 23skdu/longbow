@@ -4,6 +4,7 @@ import (
 	"github.com/23skdu/longbow/internal/store/wal"
 
 	"bytes"
+	"context"
 	"fmt"
 	"time"
 
@@ -33,6 +34,13 @@ func (s *VectorStore) InitPersistence(cfg StorageConfig) error {
 	if err := engine.InitWAL(); err != nil {
 		return fmt.Errorf("failed to initialize WAL: %w", err)
 	}
+
+	// Periodic snapshots honoring cfg.SnapshotInterval (previously the
+	// interval was plumbed into StorageConfig and never read, so snapshots
+	// only happened on graceful shutdown).
+	engine.SetSnapshotFunc(func() error {
+		return s.Snapshot(context.Background())
+	})
 
 	// 2.5 Initialize WAL Replicator for HA if Mesh is active
 	if s.Mesh != nil {

@@ -103,7 +103,7 @@ func NewWALBatcher(dataPath string, config *WALBatcherConfig) *WALBatcher {
 		stopCh:     make(chan struct{}),
 		doneCh:     make(chan struct{}),
 		flushCh:    make(chan chan error),
-		ErrCh:      make(chan error, 1),
+		ErrCh:      make(chan error, 64),
 	}
 	if config.Adaptive.Enabled {
 		w.rateTracker = NewWriteRateTracker(1 * time.Second)

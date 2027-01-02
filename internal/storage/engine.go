@@ -146,12 +146,18 @@ func (e *StorageEngine) startErrDrain() {
 	if e.walBatcher == nil {
 		return
 	}
+	// Capture the channel locally: Snapshot swaps e.walBatcher (stops the old
+	// batcher, installs a new one via InitWAL, which starts a new drain), so
+	// re-reading e.walBatcher per iteration races with that swap. The old
+	// drain exits on stopChan; the stopped batcher's channel receives no more.
+	errCh := e.walBatcher.ErrCh
+	stopCh := e.stopChan
 	go func() {
 		for {
 			select {
-			case <-e.stopChan:
+			case <-stopCh:
 				return
-			case err := <-e.walBatcher.ErrCh:
+			case err := <-errCh:
 				metrics.WALWriteErrors.Inc()
 				log.Error().Err(err).Msg("storage: asynchronous WAL flush failed; acked writes may not be durable")
 			}

@@ -36,7 +36,7 @@ var allDockerfiles = []dockerfileMeta{
 	},
 	{
 		filename:      "Dockerfile.cpu",
-		stages:        []string{"golang:1.27.4-bookworm", "scratch"},
+		stages:        []string{"golang:1.27.5-bookworm", "scratch"},
 		runtimeUser:   "65534:65534",
 		exposedPorts:  []string{"3000", "3001", "9090"},
 		hasVolumeData: true,
@@ -50,7 +50,7 @@ var allDockerfiles = []dockerfileMeta{
 	},
 	{
 		filename:      "Dockerfile.emlgo-cpu",
-		stages:        []string{"golang:1.27.4-bookworm", "scratch"},
+		stages:        []string{"golang:1.27.5-bookworm", "scratch"},
 		runtimeUser:   "65534:65534",
 		exposedPorts:  []string{"3000", "3001", "9090"},
 		hasVolumeData: true,
@@ -65,7 +65,7 @@ var allDockerfiles = []dockerfileMeta{
 	},
 	{
 		filename:      "Dockerfile.emlgo-nvidia",
-		stages:        []string{"nvidia/cuda:13.5.0-devel-ubuntu24.04", "nvidia/cuda:13.5.0-runtime-ubuntu24.04"},
+		stages:        []string{"nvidia/cuda:13.5.1-devel-ubuntu24.04", "nvidia/cuda:13.5.1-runtime-ubuntu24.04"},
 		runtimeUser:   "longbow:longbow",
 		exposedPorts:  []string{"3000", "3001", "9090"},
 		hasVolumeData: true,
@@ -81,7 +81,7 @@ var allDockerfiles = []dockerfileMeta{
 	},
 	{
 		filename:      "Dockerfile.nvidia",
-		stages:        []string{"nvidia/cuda:13.5.0-devel-ubuntu24.04", "nvidia/cuda:13.5.0-runtime-ubuntu24.04"},
+		stages:        []string{"nvidia/cuda:13.5.1-devel-ubuntu24.04", "nvidia/cuda:13.5.1-runtime-ubuntu24.04"},
 		runtimeUser:   "longbow:longbow",
 		exposedPorts:  []string{"3000", "3001", "9090"},
 		hasVolumeData: true,

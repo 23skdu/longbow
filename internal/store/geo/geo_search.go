@@ -614,8 +614,8 @@ func (gi *GeoIndex) HybridSearchWithAlpha(ctx context.Context, queryVector []flo
 			Predicate: pred,
 		}
 		fetchK := k * 4
-		if card := allowed.GetCardinality(); card > 0 && fetchK > int(card) {
-			fetchK = int(card) // #nosec G115 -- card bounded by vector count
+		if card := allowed.GetCardinality(); card > 0 && card < uint64(fetchK) { // #nosec G115 -- fetchK is k*4 from a validated request
+			fetchK = int(card) // #nosec G115 -- card < fetchK (an int) on this branch
 		}
 		results, err := vIdx.SearchVectorsWithBitmap(ctx, queryVector, fetchK, allowed, options)
 		if err == nil {

@@ -136,7 +136,7 @@ func defaultConfig() *soakConfig {
 	c.Namespaces.PrivatePrefix = "private_"
 	c.Namespaces.SharedPrefix = "shared_"
 	c.Namespaces.Common = "master"
-	c.RBAC.AdminAPIKeyEnv = "LONGBOW_RBAC_BOOTSTRAP_KEY"
+	c.RBAC.AdminAPIKeyEnv = "LONGBOW_RBAC_BOOTSTRAP_KEY" // #nosec G101 -- this is an env var NAME, not a credential
 	return c
 }
 

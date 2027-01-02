@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/http/pprof"
+	"net/http/pprof" // #nosec G108 -- handlers are mounted behind adminHTTPWrap (verified global-admin only) in serveMetricsAndAPI
 	"os"
 	"runtime"
 	"strconv"

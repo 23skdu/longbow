@@ -3,6 +3,7 @@ package temporal
 import (
 	"container/heap"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"hash/fnv"
 	"math"
@@ -559,11 +560,7 @@ func hashTemporalQuery(queryVec []float32) uint64 {
 	h := fnv.New64a()
 	var buf [4]byte
 	for _, v := range queryVec {
-		bits := math.Float32bits(v)
-		buf[0] = byte(bits)
-		buf[1] = byte(bits >> 8)
-		buf[2] = byte(bits >> 16)
-		buf[3] = byte(bits >> 24)
+		binary.LittleEndian.PutUint32(buf[:], math.Float32bits(v))
 		_, _ = h.Write(buf[:])
 	}
 	return h.Sum64()
